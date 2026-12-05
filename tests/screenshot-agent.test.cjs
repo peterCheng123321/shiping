@@ -82,16 +82,22 @@ test('agent explanation cannot create a link to an ephemeral workspace file', ()
   assert(markdown.includes('第一段 \\[代码\\]\\(./solution.cjs\\)\n\n第二段'))
 })
 
-test('agent file reads refuse symlinks and enforce their byte limit', async () => {
+test('agent file reads enforce the byte limit and reject symlinks on macOS', async (t) => {
   const root = await fs.mkdtemp(path.join(tmpdir(), 'shiping-agent-file-test-'))
   try {
     const file = path.join(root, 'solution.cjs')
     const symlink = path.join(root, 'symlink.cjs')
     await fs.writeFile(file, source)
-    await fs.symlink(file, symlink, 'file')
     assert.deepEqual(await readAgentFile(file), source)
-    await assert.rejects(readAgentFile(symlink))
     await assert.rejects(readAgentFile(file, 10), /超过大小限制/)
+    await t.test(
+      'rejects symlinks on the Agent runtime platform',
+      { skip: process.platform !== 'darwin' },
+      async () => {
+        await fs.symlink(file, symlink, 'file')
+        await assert.rejects(readAgentFile(symlink))
+      }
+    )
   } finally {
     await fs.rm(root, { force: true, recursive: true })
   }

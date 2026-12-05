@@ -137,7 +137,11 @@ test('a failing service leaves the request without passages and says so once', a
   assert.match(broken.notices[0].message, /JSON/)
 })
 
-test('a slow service times out, even if the transport ignores the signal', async () => {
+test('a slow service times out, even if the transport ignores the signal', async (t) => {
+  // The fake transport has no socket, and AbortSignal.timeout does not hold
+  // the Node.js 22 event loop open on its own.
+  const keepAlive = setTimeout(() => {}, 5000)
+  t.after(() => clearTimeout(keepAlive))
   const kb = fixture({ modes: ['conversation'], timeoutMs: 500 }, () => new Promise(() => {}))
   const started = Date.now()
   assert.equal(await kb.getExternalReference('conversation', 'question'), '')

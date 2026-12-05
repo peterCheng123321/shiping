@@ -40,6 +40,9 @@ function setup(t) {
     setContentProtection: noop,
     setIgnoreMouseEvents: noop,
     setAlwaysOnTop: noop,
+    blur: () => {
+      miniBarCalls.push('window.blur')
+    },
     moveTop: noop,
     hide() {
       this.visible = false
@@ -416,10 +419,10 @@ test('entering the mini bar hides the main window and returns focus before showi
   assert.equal(f.miniVisible(), true)
   const showCall = f.miniBarCalls.find((c) => Array.isArray(c) && c[0] === 'showMiniBar')
   assert.ok(showCall)
+  const focusCall = process.platform === 'darwin' ? 'app.hide' : 'window.blur'
+  const focusIdx = f.miniBarCalls.indexOf(focusCall)
+  assert.ok(focusIdx !== -1 && focusIdx < f.miniBarCalls.indexOf(showCall))
   if (process.platform === 'darwin') {
-    const appHideIdx = f.miniBarCalls.indexOf('app.hide')
-    const showIdx = f.miniBarCalls.indexOf(showCall)
-    assert.ok(appHideIdx !== -1 && appHideIdx < showIdx)
     assert.deepEqual(showCall[2], { afterAppHide: true })
   }
 })
