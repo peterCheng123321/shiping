@@ -79,11 +79,15 @@ AI 请求默认跟随系统代理（含 PAC），可以在「设置 → 网络�
 
 ### Agent 测试
 
-在 macOS 的「设置 → 截图模式」打开「Agent 测试」，然后截取一张算法题图片开始新对话。这个方式使用本机已登录的 Codex CLI 和 Node.js 22 或更新版本。想指定测试数据时，框选截图后输入用例，例如 `nums=[5,5,1,0]，k=2`。
+在 macOS 的「设置 → 截图模式」打开「Agent 测试」。需要本机已登录的 Codex CLI。点击「检测运行环境」可查看可用语言，也可在「Agent 运行语言」手动选择。默认自动选用题目或提问要求的语言，未指定时优先使用 JavaScript。
 
-Codex 会读图、写 JavaScript 解法，再在离线沙箱里实际运行样例和测试。结果会在同一窗口显示完整代码、思路、正确性、复杂度和每个用例的结果。追加截图和追问沿用当前对话的答题方式。
+JavaScript 需要 Node.js 22 或更新版本，TypeScript 需要 Node.js 22.18 或更新版本并使用可擦除类型语法，Python 需要 Python 3，C17 和 C++17 使用 Xcode 命令行工具的 Apple Clang。
+
+截取题目开始新对话后，Agent 会写代码，并在离线沙箱实际运行样例和测试。框选截图后可输入自己的用例，例如 `nums=[5,5,1,0]，k=2`。结果包含完整代码、思路、正确性、复杂度和每个用例的结果。追加截图和追问沿用当前对话的运行语言设置。
 
 ## 更多功能
+
+- **软件更新**：应用启动后和每隔 6 小时检查正式版本，也可到「帮助 → 软件更新」手动检查。Windows 可开启后台自动下载，下载完可立即重启安装，或在退出时安装。macOS 可从更新提示进入发布页下载 DMG。
 
 - **资料库**：在「设置 → 资料库」导入简历、项目笔记（PDF、Word、Markdown、TXT），或粘贴准备好的问答，AI 作答时优先参考，每份资料可以分别用于两种模式。资料只保存在本机，但会随每次请求发给 AI 平台，建议每个模式不超过 3 万字
 - **外部知识库**：资料多到不适合每次全文发送时，可以在「设置 → 资料库 → 外部知识库」接入自己部署的 [RAGFlow](https://ragflow.io/) 知识库，每次请求前按问题检索几段资料随请求发出。接口地址填 RAGFlow 的访问地址加 `/api/v1/dify`，如 `http://127.0.0.1/api/v1/dify`（RAGFlow 云服务是 `https://cloud.ragflow.io/api/v1/dify`，API Key 需要付费套餐）；API Key 在 RAGFlow 的「设置 → API」里创建；知识库 ID 是知识库页面地址末尾那串 ID。接口沿用 [Dify 外部知识库 API](https://docs.dify.ai/zh/cloud/use-dify/knowledge/external-knowledge-api) 的格式，实现了它的其他服务也能接
@@ -132,6 +136,8 @@ npm run dev         # 开发模式运行
 npm run build:mac   # 打包 macOS 安装包
 npm run build:win   # 打包 Windows 安装包
 ```
+
+macOS 14 及以上的整屏和固定区域截图优先使用 ScreenCaptureKit，并从取帧结果排除识屏自己的窗口。原生取帧不可用时会自动回退。macOS 打包需要 Xcode 命令行工具，打包器会编译、签名并用打包后的 Electron 加载原生模块。开发模式可在 `npm run dev` 之前运行 `npm run build:screen-capture` 来启用原生取帧。
 
 可以在项目根目录创建 `.env` 预配置 AI 平台，启动时作为默认值：
 

@@ -7,11 +7,16 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # required for creating releases & uploading assets
+  contents: read
 
 jobs:
+  quality:
+    uses: ./.github/workflows/quality.yml
+
   build:
+    needs: quality
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
 
     strategy:
       fail-fast: false
@@ -26,6 +31,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 22
+          cache: npm
 
       - name: Verify release tag
         shell: bash
@@ -33,9 +39,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Run unit tests
-        run: npm test
 
       # Self-signed certificate that build/after-pack.mjs signs the macOS app with
       - name: Import macOS signing certificate
@@ -60,6 +63,23 @@ jobs:
       - name: Package Electron app
         run: npm run build:${{ matrix.os == 'windows-latest' && 'win' || 'mac' }} -- ${{ matrix.os == 'windows-latest' && '--x64' || '--arm64' }} --publish never
 
+      - name: Verify release artifacts
+        shell: bash
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            installer="dist/shiping-${version}-setup.exe"
+            artifacts=("$installer" "$installer.blockmap" dist/latest.yml)
+          else
+            artifacts=("dist/shiping-${version}-arm64.dmg")
+          fi
+          for artifact in "${artifacts[@]}"; do
+            if [[ ! -f "$artifact" || ! -s "$artifact" ]]; then
+              echo "::error file=$artifact::Missing or empty release artifact"
+              exit 1
+            fi
+          done
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -74,6 +94,8 @@ jobs:
   release:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v8

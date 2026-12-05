@@ -61,7 +61,8 @@ src/
 │   ├── raw.d.ts             # `*?raw` imports (the phone page, inlined from relay/public)
 │   ├── settings.ts          # App settings object + IPC handlers
 │   ├── state.ts             # App state object + IPC handlers
-│   ├── take-screenshot.ts   # desktopCapturer → full-resolution PNG or JPEG for the model, PNG gallery thumbnail and optional lossless local PNG
+│   ├── take-screenshot.ts   # Desktop frame → PNG or JPEG for the model, gallery thumbnail and optional lossless local PNG
+│   ├── screen-capture-kit.ts # macOS 14+ native screenshot bridge, cached display filter and bounded fallback
 │   ├── region-picker.ts     # One full-screen window per screen to drag out the capture region, or a one-off screenshot's area
 │   ├── save-screenshot.ts   # Optional auto-save of each screenshot to a folder
 │   ├── save-code.ts         # Answer → clipboard (auto on finish, or manual shortcut with full-answer fallback); first code block → source file
@@ -226,7 +227,7 @@ relay/                       # 手机同步's relay + phone page: its own packag
 ### Data Flow: Screenshot → Solution
 
 1. User presses global shortcut (e.g., `Alt+Enter` on macOS)
-2. `shortcuts.ts` triggers `takeScreenshot()` on the screen under the cursor or the connected `captureScreen`, matched by `display_id`. Full and appended captures temporarily set the app windows' native opacity to zero, even with stealth off. They allow two display refresh intervals for composition and restore opacity as soon as the desktop frame is acquired, before encoding. A `captureRegion` overrides the screen choice and crops the capture. The upload keeps the captured dimensions. Large images use JPEG quality 90 when full-resolution sample strips predict a substantial saving. Other captures use PNG. Later turns reuse the identical encoded image, and optional local saves retain the original lossless PNG.
+2. `shortcuts.ts` calls `takeScreenshot()` for a new or appended capture. The target is the connected `captureRegion` screen, the fixed `captureScreen`, or the screen under the cursor. On macOS 14 and later, ScreenCaptureKit excludes this application's windows at capture time. The bridge caches a filter for the target and invalidates it when displays change. Unsupported, failed or timed-out native captures use Electron, temporarily setting window opacity to zero for two refresh intervals before reading the target display and restoring opacity before encoding. An aborted request publishes no frame. Both routes share the same crop, upload, gallery thumbnail and lossless save code. Large images use JPEG quality 90 when full-resolution sample strips predict a substantial saving. Other captures use PNG. Later turns reuse the identical encoded image.
 3. Main sends the gallery thumbnails and total via `screenshots-updated`, then `ai-loading-start`
 4. Main calls `getSolutionStream(base64Image)` → Vercel AI SDK `streamText()`
 5. Answer chunks sent to renderer via `solution-chunk` IPC events, a thinking model's reasoning via `reasoning-chunk`
@@ -259,7 +260,7 @@ relay/                       # 手机同步's relay + phone page: its own packag
 - `transcription-audio-chunk` (`send`) — 16kHz PCM from the renderer, tagged with its source (absent = `system`)
 - `conversation:get-snapshot` / `conversation:request-hint` / `conversation:stop-hints` / `conversation:clear` — 对话模式; `conversation:listen-failed` — a start that failed in the page (the capture never reaches recognition), so phones show why (`listenError`)
 - `get-transcription-text` / `clear-transcription-text` — read/clear accumulated text
-- `update:get-status` / `update:download` / `update:install` — a newer release; the last two are Windows only
+- `update:get-status` / `update:check` / `update:download` / `update:install` — the local update status, a check for a new release, and Windows-only download and install
 - `knowledge:list` / `knowledge:get-text` / `knowledge:pick-files` / `knowledge:import-files` / `knowledge:create` / `knowledge:update` / `knowledge:reimport` / `knowledge:remove` — 资料库; imports and reimports return their failures as values, not rejections
 - `mini-bar:get-state` — the 极简悬浮条 fetches which mode's buttons to show and the listening state on load
 - `mobile:get-status` — 手机同步: each path's state, the viewer links (LAN: one per local address, best first) and phone counts; polled by the settings page
@@ -512,10 +513,10 @@ What the mode pages show, mirrored to a phone's browser, with a row of buttons t
 
 `src/main/auto-updater.ts` checks at startup and every 6 hours, and reports a newer release with `update-status`. It is never a native dialog or a system notification: those are drawn outside content protection, so one popping up mid-interview would show on the shared screen
 
-- Shown inside the main window only: a 「有新版本」 badge after the version in `AppHeader`, leading to the help page, where `UpdateNotice` holds the details and the button
-- Windows: electron-updater with `autoDownload = false`. The user starts the download and the restart; a finished download also installs on quit (`autoInstallOnAppQuit`)
+- Shown inside the main window only: a badge after the version in `AppHeader` leads to the help page, where `UpdateNotice` shows the current status and offers a manual check
+- Windows: electron-updater downloads on request or when the user enables 「自动下载更新」. The user starts the restart. A downloaded update also installs on normal quit (`autoInstallOnAppQuit`)
 - macOS: no Apple signature (see macOS Signing), and Squirrel.Mac was never tried with it. Main requests github.com/…/releases/latest/download/latest.yml with `net.request` (system proxy) and reads the tag from where it redirects (`…/releases/download/<tag>/…`, whether the release has the file or not), following the extra hop a renamed repository adds, and the card links to the release page. It then downloads the file without reading it, so `latest.yml`'s download count counts the checks of both platforms; v3.4.0 and earlier read `releases/latest` instead and are not counted. v3.3.0 stops at the rename's hop, so its macOS users get no notice once the repository is renamed. Not the REST API: its 60 unauthenticated requests an hour per IP run out on a shared proxy exit
-- Both follow Latest only, never a pre-release: a release reaches users once it is promoted to Latest. A failed check stays silent
+- Both follow Latest only, never a pre-release. The update card shows a failed check and lets the user retry
 
 ### Legacy Name
 
@@ -576,12 +577,15 @@ npm run build        # Typecheck + build (electron-vite build)
 npm test             # Unit tests (node:test, tests/*.test.cjs)
 npm run test:sandbox # macOS isolated unit tests, lint, and build
 npm run test:proxy   # Proxy checks against the real Electron network stack
+npm run build:screen-capture # Compile and load the native macOS screenshot addon for development
 npm run build:mac    # Build macOS distributable
 npm run build:win    # Build Windows distributable
 npm run typecheck    # Run TypeScript type checking (node + web)
 npm run lint         # Run ESLint
 npm run format       # Run Prettier
 ```
+
+Pull requests, pushes to `main`, and release builds use `.github/workflows/quality.yml` for Windows and macOS lint, unit tests and builds. macOS also builds and checks that Electron loads the native module. `build/after-pack.mjs` signs and verifies both the addon and the app before the macOS installer is produced. The CI smoke test needs no Screen Recording grant. Real frame comparisons run separately on an authorised desktop.
 
 For automated code checks on macOS, use `npm run test:sandbox` after installing
 dependencies. It takes a temporary copy of the current source (including local

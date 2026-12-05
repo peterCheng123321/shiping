@@ -72,6 +72,7 @@ export default function App() {
         (key) =>
           key !== 'stealthEnabled' &&
           key !== 'screenshotAgentEnabled' &&
+          key !== 'autoDownloadUpdates' &&
           settings[key] &&
           !settingsStore[key]
       )
@@ -134,11 +135,21 @@ export default function App() {
 
   // A newer release, as main finds it: at startup and every few hours after
   useEffect(() => {
-    const { setUpdate } = useAppStore.getState()
-    window.api.getUpdateStatus().then(setUpdate)
-    window.api.onUpdateStatus(setUpdate)
-    return () => window.api.removeUpdateStatusListener()
-  }, [])
+    if (isToolbarWindow) return
+    const { setUpdateStatus } = useAppStore.getState()
+    let acceptInitial = true
+    window.api.onUpdateStatus((status) => {
+      acceptInitial = false
+      setUpdateStatus(status)
+    })
+    void window.api.getUpdateStatus().then((status) => {
+      if (acceptInitial) setUpdateStatus(status)
+    })
+    return () => {
+      acceptInitial = false
+      window.api.removeUpdateStatusListener()
+    }
+  }, [isToolbarWindow])
 
   useEffect(() => {
     if (isToolbarWindow) return

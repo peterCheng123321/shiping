@@ -17,6 +17,10 @@ import {
 import { createProfile, savedModelsAt, type ApiProfile } from '../api-profiles'
 import type { CaptureRegion } from '../../../../shared/capture-region'
 import {
+  normalizeAgentLanguageSetting,
+  type AgentLanguageSetting
+} from '../../../../shared/screenshot-agent-runtime'
+import {
   normalizeReasoningEffort,
   type AppMode,
   type ReasoningEffort
@@ -244,6 +248,7 @@ export const OPACITY_MAX = 1
 export const OPACITY_STEP = 0.05
 
 interface Settings {
+  autoDownloadUpdates: boolean
   networkProxy: ProxySettings
   /** 外部知识库: the user's own retrieval service, asked before each request of the modes ticked */
   externalKnowledge: ExternalKnowledgeSettings
@@ -314,6 +319,7 @@ interface Settings {
   screenshotDisplay: ScreenshotDisplay
   /** Use Codex CLI for new screenshot conversations on macOS */
   screenshotAgentEnabled: boolean
+  screenshotAgentLanguage: AgentLanguageSetting
   /** Where the screenshot page keeps its follow-up field and actions */
   screenshotBarPosition: 'top' | 'bottom'
   /** 截取哪块屏幕：`cursor` 跟随鼠标，其余为固定屏幕的 `Display.id` */
@@ -447,6 +453,7 @@ interface SettingsStore extends Settings {
 }
 
 const defaultSettings: Settings = {
+  autoDownloadUpdates: false,
   networkProxy: { ...DEFAULT_PROXY },
   externalKnowledge: { ...DEFAULT_EXTERNAL_KNOWLEDGE },
   theme: DEFAULT_THEME,
@@ -485,6 +492,7 @@ const defaultSettings: Settings = {
   toolbarButtons: createToolbarButtons(),
   screenshotDisplay: 'gallery',
   screenshotAgentEnabled: false,
+  screenshotAgentLanguage: 'auto',
   screenshotBarPosition: 'bottom',
   captureScreen: CAPTURE_SCREEN_CURSOR,
   captureRegion: null,
@@ -939,7 +947,9 @@ export const useSettingsStore = create<SettingsStore>()(
       },
       merge: (persisted, current) => {
         const state = { ...current, ...(persisted as Partial<Settings>) }
+        state.autoDownloadUpdates = state.autoDownloadUpdates === true
         state.screenshotAgentEnabled = state.screenshotAgentEnabled === true
+        state.screenshotAgentLanguage = normalizeAgentLanguageSetting(state.screenshotAgentLanguage)
         state.transcriptionProvider = normalizeTranscriptionProvider(state.transcriptionProvider)
         try {
           state.networkProxy = normalizeProxySettings(state.networkProxy)

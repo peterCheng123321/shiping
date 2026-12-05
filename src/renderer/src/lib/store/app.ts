@@ -1,5 +1,5 @@
 import { create, type StoreApi } from 'zustand'
-import type { AvailableUpdate } from '../../../../shared/update'
+import { INITIAL_UPDATE_STATUS, type UpdateStatus } from '../../../../shared/update'
 import type { AppMode } from '../../../../shared/api-profile'
 
 interface AppState {
@@ -14,9 +14,9 @@ interface AppState {
 }
 
 interface AppStore extends AppState {
-  /** A newer release main found; the header and the help page show it */
-  update: AvailableUpdate | null
-  setUpdate: (update: AvailableUpdate | null) => void
+  /** The update check and any release found by main. */
+  updateStatus: UpdateStatus
+  setUpdateStatus: (updateStatus: UpdateStatus) => void
   setIgnoreMouse: (ignore: boolean) => void
   toggleIgnoreMouse: () => void
   /** Adopt what main reports; it sends its whole state, of which these are the fields used here */
@@ -33,9 +33,9 @@ const defaultState: AppState = {
 
 export const useAppStore = create<AppStore>()((set) => ({
   ...defaultState,
-  update: null,
-  setUpdate: (update) => {
-    set({ update })
+  updateStatus: INITIAL_UPDATE_STATUS,
+  setUpdateStatus: (updateStatus) => {
+    set({ updateStatus })
   },
   setIgnoreMouse: (ignore) => {
     set({ ignoreMouse: ignore })

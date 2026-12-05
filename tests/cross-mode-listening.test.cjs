@@ -178,7 +178,7 @@ for (const [established, cancel] of [
       '@/lib/use-mode-page': { useModePage: noop, MODE_PATHS: {} },
       '@/lib/store/shortcuts': { useShortcutsStore: () => ({ shortcuts: {} }) },
       '@/lib/store/app': {
-        useAppStore: { getState: () => ({ setUpdate: noop, syncAppState: noop }) }
+        useAppStore: { getState: () => ({ setUpdateStatus: noop, syncAppState: noop }) }
       },
       '@/lib/utils': { getCloneableFields: () => ({}) },
       '@/lib/theme': { applyTheme: noop }

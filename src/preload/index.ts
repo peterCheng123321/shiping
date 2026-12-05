@@ -14,10 +14,11 @@ import type { TranscriptionOptions } from '../main/transcription'
 import type { AudioSource, ConversationSnapshot, HintCard, Utterance } from '../shared/conversation'
 import type { KnowledgeDoc, KnowledgeImportResult, KnowledgePatch } from '../shared/knowledge'
 import type { ToolbarActionName, ToolbarButtons } from '../shared/toolbar'
-import type { AvailableUpdate } from '../shared/update'
+import type { UpdateStatus } from '../shared/update'
 import type { MobileSyncStatus } from '../shared/mobile'
 import type { ProxySettings, ProxyDetection, ProxyTestResult } from '../shared/proxy'
 import type { ApiProfile, AppMode } from '../shared/api-profile'
+import type { AgentRuntimeStatus } from '../shared/screenshot-agent-runtime'
 import type {
   ExternalKnowledgeSettings,
   ExternalKnowledgeTestResult
@@ -35,12 +36,12 @@ import type { MiniBarState } from '../main/mini-bar-window'
 const api = {
   // Get the installed app version (package.json version at build time)
   getAppVersion: () => ipcRenderer.invoke('getAppVersion') as Promise<string>,
-  // A newer release main found (null: none); Windows downloads and installs it on request
-  getUpdateStatus: () => ipcRenderer.invoke('update:get-status') as Promise<AvailableUpdate | null>,
+  getUpdateStatus: () => ipcRenderer.invoke('update:get-status') as Promise<UpdateStatus>,
+  checkForUpdate: () => ipcRenderer.invoke('update:check') as Promise<void>,
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
-  onUpdateStatus: (callback: (update: AvailableUpdate) => void) => {
-    ipcRenderer.on('update-status', (_event, update: AvailableUpdate) => callback(update))
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => {
+    ipcRenderer.on('update-status', (_event, status: UpdateStatus) => callback(status))
   },
   removeUpdateStatusListener: () => {
     ipcRenderer.removeAllListeners('update-status')
@@ -50,6 +51,8 @@ const api = {
   // Update app settings
   updateAppSettings: (settings: Partial<AppSettings>) =>
     ipcRenderer.invoke('updateAppSettings', settings),
+  getScreenshotAgentRuntimes: () =>
+    ipcRenderer.invoke('screenshot-agent:runtimes') as Promise<AgentRuntimeStatus[]>,
   // Fetch the model IDs an OpenAI-compatible platform serves (its `/models` endpoint)
   listModels: (baseURL: string, apiKey: string, options?: ListModelsOptions) =>
     ipcRenderer.invoke('listModels', baseURL, apiKey, options) as Promise<ModelListResult>,

@@ -1,6 +1,6 @@
 {
   "name": "shiping",
-  "version": "3.8.1",
+  "version": "3.9.0",
   "description": "识屏 Shiping：截屏 + AI 理解，屏幕上的内容截一下就有解答，听对话实时出提示；支持屏幕共享时隐身（效果因环境而异，请自行测试）",
   "main": "./out/main/index.js",
   "devEngines": {
@@ -21,10 +21,11 @@
     "start": "electron-vite preview",
     "dev": "electron-vite dev",
     "build": "npm run typecheck && electron-vite build",
+    "build:screen-capture": "node build/screen-capture-kit.mjs",
     "postinstall": "install-electron && electron-builder install-app-deps",
     "build:unpack": "npm run build && electron-builder --dir",
     "build:win": "npm run build && electron-builder --win",
-    "build:mac": "electron-vite build && electron-builder --mac"
+    "build:mac": "npm run build && electron-builder --mac"
   },
   "repository": {
     "type": "git",

@@ -1,34 +1,35 @@
 import { app, ipcMain, net } from 'electron'
 import { autoUpdater } from 'electron-updater'
-import type { AvailableUpdate } from '../shared/update'
+import { INITIAL_UPDATE_STATUS, type AvailableUpdate, type UpdateStatus } from '../shared/update'
+import { onSettingsChanged, settings } from './settings'
 
 /**
  * A new release is announced inside the main window only. A native dialog or
  * a system notification is drawn outside content protection, so one popping
  * up mid-interview would show on the shared screen.
  *
- * Windows downloads and installs it through electron-updater once the user
- * asks. The macOS build has no Apple signature, only a self-signed one, and
- * updating it through Squirrel.Mac has never been tried, so there the check
- * only reads the Latest release and points to its page. Both follow Latest
- * alone: a pre-release is never offered.
+ * Windows can download in the background after the user enables it. The
+ * current macOS build uses a self-signed certificate and a DMG, so it links
+ * to the release. Both platforms offer only stable releases.
  */
 
 const REPO = 'peterCheng123321/shiping'
 // The app is often left running for days, on macOS especially
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 
-let update: AvailableUpdate | null = null
+let status = INITIAL_UPDATE_STATUS
+let checking: Promise<void> | undefined
+let initialized = false
 
 function releaseUrl(version: string): string {
   return `https://github.com/${REPO}/releases/tag/v${version}`
 }
 
-function setUpdate(next: AvailableUpdate): void {
-  update = next
+function setStatus(patch: Partial<UpdateStatus>): void {
+  status = { ...status, ...patch }
   const mainWindow = global.mainWindow
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('update-status', update)
+    mainWindow.webContents.send('update-status', status)
   }
 }
 
@@ -51,7 +52,7 @@ function compareVersions(a: string, b: string): number {
  */
 const LATEST_ASSET_URL = `https://github.com/${REPO}/releases/latest/download/latest.yml`
 const ASSET_URL = /\/releases\/download\/([^/?#]+)\/[^/?#]+$/
-const TAG_URL = /\/releases\/tag\/([^/?#]+)$/
+const TAG_URL = /\/releases\/tag\/v(\d+\.\d+\.\d+)$/
 
 /**
  * The Latest release's page (`…/releases/tag/v3.2.2`), from where
@@ -73,7 +74,7 @@ function getLatestReleaseUrl(): Promise<string | null> {
     const timer = setTimeout(() => request.abort(), 15_000)
     let hops = 0
     request.on('redirect', (_status, _method, redirectUrl) => {
-      if (ASSET_URL.test(redirectUrl)) {
+      if (redirectUrl.startsWith('https://github.com/') && ASSET_URL.test(redirectUrl)) {
         resolve(redirectUrl.replace(ASSET_URL, '/releases/tag/$1'))
       }
       if (++hops < 5) {
@@ -103,91 +104,125 @@ function getLatestReleaseUrl(): Promise<string | null> {
   })
 }
 
-/** A failure stays silent: the next check tries again */
-async function checkLatestRelease(): Promise<void> {
+async function findRelease(): Promise<AvailableUpdate | null> {
+  if (process.platform === 'win32') {
+    const result = await autoUpdater.checkForUpdates()
+    if (!result) throw new Error('请在已安装的 Windows 版本中检查更新。')
+    if (!result.isUpdateAvailable) return null
+    const { version } = result.updateInfo
+    return { version, url: releaseUrl(version), installable: true, phase: 'available' }
+  }
+  const url = await getLatestReleaseUrl()
+  const version = url && TAG_URL.exec(url)?.[1]
+  if (!url || !version) throw new Error('无法读取 GitHub 的最新正式版本，请稍后重试。')
+  if (compareVersions(version, app.getVersion()) <= 0) return null
+  return { version, url, installable: false, phase: 'available' }
+}
+
+async function downloadUpdate(): Promise<void> {
+  const release = status.release
+  if (
+    process.platform !== 'win32' ||
+    status.check.phase === 'checking' ||
+    !release?.installable ||
+    (release.phase !== 'available' && release.phase !== 'failed')
+  )
+    return
+
+  setStatus({ release: { ...release, phase: 'downloading', percent: 0, error: undefined } })
   try {
-    const url = await getLatestReleaseUrl()
-    const tag = url && TAG_URL.exec(url)?.[1]
-    if (!url || !tag) return
-    const version = decodeURIComponent(tag).replace(/^v/, '')
-    if (compareVersions(version, app.getVersion()) <= 0) return
-    setUpdate({ version, url, installable: false, phase: 'available' })
-  } catch (err) {
-    console.error('Update check failed:', err)
+    await autoUpdater.downloadUpdate()
+    setStatus({ release: { ...release, phase: 'downloaded', error: undefined } })
+  } catch (error) {
+    console.error('Update download failed:', error)
+    setStatus({ release: { ...release, phase: 'failed', error: '无法下载更新，请重试。' } })
   }
 }
 
-function initInstaller(): void {
-  autoUpdater.autoDownload = false
-
-  autoUpdater.on('update-available', (info) => {
-    setUpdate({
-      version: info.version,
-      url: releaseUrl(info.version),
-      installable: true,
-      phase: 'available'
-    })
-  })
-
-  autoUpdater.on('download-progress', (progress) => {
-    const percent = Math.floor(progress.percent)
-    if (update?.phase === 'downloading' && update.percent !== percent) {
-      setUpdate({ ...update, percent })
-    }
-  })
-
-  autoUpdater.on('update-downloaded', () => {
-    if (update) setUpdate({ ...update, phase: 'downloaded' })
-  })
-
-  // Failed checks land here too (offline, GitHub unreachable); they stay silent
-  autoUpdater.on('error', (error) => {
-    console.error('Auto update error:', error)
-  })
+function maybeDownloadUpdate(): void {
+  if (settings.autoDownloadUpdates) void downloadUpdate()
 }
 
-function checkForUpdate(): void {
-  // A download under way or done is not started over
-  if (update?.phase === 'downloading' || update?.phase === 'downloaded') return
-  if (process.platform === 'darwin') {
-    void checkLatestRelease()
-  } else {
-    autoUpdater.checkForUpdates().catch((err) => console.error('Update check failed:', err))
+function checkForUpdate(): Promise<void> {
+  if (checking) return checking
+  const current = status.release
+  if (
+    !initialized ||
+    current?.phase === 'downloading' ||
+    current?.phase === 'downloaded' ||
+    current?.phase === 'installing'
+  ) {
+    return Promise.resolve()
+  }
+  setStatus({ check: { phase: 'checking' } })
+  checking = findRelease()
+    .then((release) => {
+      // A periodic check for the same version must preserve a failed download for retry.
+      const next = release && current?.version === release.version ? current : release
+      setStatus({ release: next, check: { phase: 'complete' } })
+      maybeDownloadUpdate()
+    })
+    .catch((error) => {
+      console.error('Update check failed:', error)
+      setStatus({ check: { phase: 'failed', message: '无法检查更新，请检查网络后重试。' } })
+    })
+    .finally(() => {
+      checking = undefined
+    })
+  return checking
+}
+
+function installationFailed(error: unknown): void {
+  console.error('Update install failed:', error)
+  const release = status.release
+  if (release?.phase === 'installing') {
+    setStatus({
+      release: { ...release, phase: 'downloaded', error: '无法启动安装，请重试或手动下载。' }
+    })
   }
 }
 
 export function initAutoUpdater(): void {
-  if (process.platform !== 'darwin') {
-    try {
-      initInstaller()
-    } catch (e) {
-      console.error('Failed to initialize auto-updater:', e)
-      return
-    }
+  if (initialized || (process.platform !== 'win32' && process.platform !== 'darwin')) return
+  if (process.platform === 'win32') {
+    autoUpdater.autoDownload = false
+    autoUpdater.autoInstallOnAppQuit = true
+    autoUpdater.allowPrerelease = false
+    autoUpdater.allowDowngrade = false
+    autoUpdater.on('download-progress', ({ percent }) => {
+      const release = status.release
+      const value = Math.max(0, Math.min(100, Math.floor(percent)))
+      if (release?.phase === 'downloading' && Number.isFinite(value) && value !== release.percent) {
+        setStatus({ release: { ...release, percent: value } })
+      }
+    })
+    autoUpdater.on('error', (error) => {
+      if (status.release?.phase === 'installing') installationFailed(error)
+    })
+    onSettingsChanged((previous) => {
+      if (!previous.autoDownloadUpdates) maybeDownloadUpdate()
+    })
   }
-  checkForUpdate()
-  setInterval(checkForUpdate, CHECK_INTERVAL_MS)
+  initialized = true
+  void checkForUpdate()
+  setInterval(checkForUpdate, CHECK_INTERVAL_MS).unref()
 }
 
-ipcMain.handle('update:get-status', () => update)
-
-ipcMain.handle('update:download', () => {
-  if (!update?.installable || (update.phase !== 'available' && update.phase !== 'failed')) return
-  setUpdate({ ...update, phase: 'downloading', percent: 0, error: undefined })
-  autoUpdater.downloadUpdate().catch((err) => {
-    console.error('Update download failed:', err)
-    if (update) {
-      setUpdate({
-        ...update,
-        phase: 'failed',
-        error: err instanceof Error ? err.message : String(err)
-      })
-    }
-  })
-})
+ipcMain.handle('update:get-status', () => status)
+ipcMain.handle('update:check', checkForUpdate)
+ipcMain.handle('update:download', downloadUpdate)
 
 ipcMain.handle('update:install', () => {
-  if (update?.phase !== 'downloaded') return
-  // Not silent, so the installer shows its progress; the app reopens after it
-  setImmediate(() => autoUpdater.quitAndInstall(false, true))
+  const release = status.release
+  if (process.platform !== 'win32' || !release?.installable || release.phase !== 'downloaded')
+    return
+  setStatus({ release: { ...release, phase: 'installing', error: undefined } })
+  // Let the restart IPC return before the installer closes the app.
+  setImmediate(() => {
+    try {
+      autoUpdater.quitAndInstall(false, true)
+    } catch (error) {
+      installationFailed(error)
+    }
+  })
 })

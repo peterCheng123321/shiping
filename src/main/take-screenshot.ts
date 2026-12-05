@@ -11,6 +11,7 @@ import {
 import { regionToPixels, type RegionRect } from '../shared/capture-region'
 import { settings } from './settings'
 import { withWindowsHiddenForCapture } from './window-privacy'
+import { tryCaptureScreen } from './screen-capture-kit'
 
 /** A connected screen, as offered by the capture-screen picker in settings */
 export interface DisplayOption {
@@ -64,8 +65,11 @@ export async function captureScreens(
     return desktopCapturer.getSources({ types: ['screen'], thumbnailSize, fetchWindowIcons: false })
   }
   const sources = await capture()
-  const hasEmpty = displays.some((d) => findScreenSource(sources, d)?.thumbnail.isEmpty())
-  return hasEmpty ? capture() : sources
+  const needsRetry = displays.some((d) => {
+    const source = findScreenSource(sources, d)
+    return !source || source.thumbnail.isEmpty()
+  })
+  return needsRetry ? capture() : sources
 }
 
 /**
@@ -146,15 +150,30 @@ export async function takeScreenshot(
   signal = new AbortController().signal
 ): Promise<CapturedScreenshot> {
   const { display, region } = getCaptureTarget()
+  const native = await tryCaptureScreen(display, signal)
+  signal.throwIfAborted()
+  const image = native ?? (await captureWithElectron(display, signal))
+  signal.throwIfAborted()
+  return encodeScreenshot(region ? image.crop(regionToPixels(region, image.getSize())) : image)
+}
+
+async function captureWithElectron(display: Display, signal: AbortSignal): Promise<NativeImage> {
   const { width, height } = display.size
   const sources = await withWindowsHiddenForCapture(
     { signal, refreshRate: display.displayFrequency },
     () => captureScreens({ width, height }, [display], signal)
   )
-  const source = findScreenSource(sources, display) ?? sources[0]
+  // A driver can omit display_id. Use that source only when there is exactly
+  // one screen and one source, so a disconnected monitor never captures another.
+  const currentDisplays = screen.getAllDisplays()
+  const onlySource =
+    sources.length === 1 && currentDisplays.length === 1 && currentDisplays[0].id === display.id
+      ? sources[0]
+      : undefined
+  const source =
+    findScreenSource(sources, display) ?? (onlySource?.display_id ? undefined : onlySource)
   if (!source || source.thumbnail.isEmpty()) throw new Error(EMPTY_SCREEN_MESSAGE)
-  const image = source.thumbnail
-  return encodeScreenshot(region ? image.crop(regionToPixels(region, image.getSize())) : image)
+  return source.thumbnail
 }
 
 /** Only offer the system settings link when the failure actually indicates a permissions issue. */

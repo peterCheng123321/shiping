@@ -2,6 +2,7 @@ import { app, dialog, ipcMain } from 'electron'
 import { existsSync } from 'fs'
 import { dirname, isAbsolute, join } from 'path'
 import type { CaptureRegion } from '../shared/capture-region'
+import { normalizeAgentLanguageSetting } from '../shared/screenshot-agent-runtime'
 import {
   normalizeReasoningEffort,
   type ApiProfile,
@@ -26,6 +27,13 @@ ipcMain.handle('getAppVersion', () => {
 
 ipcMain.handle('getAppSettings', () => {
   return settings
+})
+
+ipcMain.handle('screenshot-agent:runtimes', async () => {
+  if (process.platform !== 'darwin') return []
+  const { probeAgentRuntimes } = await import('./screenshot-agent-sandbox')
+  const statuses = await probeAgentRuntimes(AbortSignal.timeout(15_000))
+  return statuses.map(({ language, available, detail }) => ({ language, available, detail }))
 })
 
 type SettingsListener = (previous: AppSettings) => void
@@ -58,6 +66,15 @@ ipcMain.handle('updateAppSettings', (_event, _settings) => {
       screenshotAgentEnabled:
         process.platform === 'darwin' && _settings.screenshotAgentEnabled === true
     }
+  }
+  if ('screenshotAgentLanguage' in _settings) {
+    _settings = {
+      ..._settings,
+      screenshotAgentLanguage: normalizeAgentLanguageSetting(_settings.screenshotAgentLanguage)
+    }
+  }
+  if ('autoDownloadUpdates' in _settings) {
+    _settings = { ..._settings, autoDownloadUpdates: _settings.autoDownloadUpdates === true }
   }
   const previous = { ...settings }
   Object.assign(settings, _settings)
@@ -148,6 +165,8 @@ ipcMain.handle('selectConversationDir', () =>
 )
 
 export const settings = {
+  // Renderer syncs the persisted choice before automatic downloads may start.
+  autoDownloadUpdates: false,
   networkProxy: { ...DEFAULT_PROXY },
   /** 外部知识库, see external-knowledge.ts; read through normalizeExternalKnowledge() */
   externalKnowledge: { ...DEFAULT_EXTERNAL_KNOWLEDGE, modes: [] as AppMode[] },
@@ -214,6 +233,7 @@ export const settings = {
   snipMode: 'send' as 'send' | 'ask',
   /** Use the local Codex CLI for new screenshot conversations. */
   screenshotAgentEnabled: false,
+  screenshotAgentLanguage: normalizeAgentLanguageSetting(undefined),
   screenshotAutoSave: false,
   screenshotDir: '',
   /** Save the code block of a finished answer as a source file */

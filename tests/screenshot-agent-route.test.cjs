@@ -167,7 +167,7 @@ test('the normal screenshot backend still requires an API key and retains the re
 })
 
 test('Agent gets the held snip and typed question without a model key or private transcription', async (t) => {
-  const f = fixture(t, { screenshotAgentEnabled: true })
+  const f = fixture(t, { screenshotAgentEnabled: true, screenshotAgentLanguage: 'python' })
   await f.triggerAndWait('snipScreenshot', 'snip-question')
 
   // Switching in settings after capture does not change the backend of the held snip.
@@ -176,6 +176,7 @@ test('Agent gets the held snip and typed question without a model key or private
   f.invoke('sendSnipQuestion', '用样例 nums=[1,2,3] 跑一次')
   await sent
   assert.match(f.agentRequests[0].question, /用样例 nums=\[1,2,3\] 跑一次/)
+  assert.equal(f.agentRequests[0].language, 'python')
   assert.deepEqual(f.agentRequests[0].images, [{ data: 'img-1', mediaType: 'image/png' }])
   assert.deepEqual(f.completedAnswers, [agentAnswer])
   assert.deepEqual(
@@ -183,6 +184,7 @@ test('Agent gets the held snip and typed question without a model key or private
     ['solution-chunk', agentAnswer]
   )
 
+  f.settings.screenshotAgentLanguage = 'cpp'
   await f.triggerAndWait('appendScreenshot')
   assert.deepEqual(await f.invoke('sendFollowUpQuestion', '再测试重复元素'), { success: true })
   const bothImages = [
@@ -191,6 +193,10 @@ test('Agent gets the held snip and typed question without a model key or private
   ]
   assert.deepEqual(f.agentRequests[1].images, bothImages)
   assert.deepEqual(f.agentRequests[2].images, bothImages)
+  assert.deepEqual(
+    f.agentRequests.map(({ language }) => language),
+    ['python', 'python', 'python']
+  )
   assert.match(f.agentRequests[2].question, /再测试重复元素/)
   for (const { question } of f.agentRequests)
     assert.doesNotMatch(question, /private voice transcript/)

@@ -16,6 +16,7 @@ import {
   type SnipMode
 } from '@/lib/store/settings'
 import { isMac } from '@/lib/utils/env'
+import { AgentRuntimeSettings } from '../AgentRuntimeSettings'
 import { CaptureTargetFields } from '../CaptureTargetFields'
 import { KnowledgeField } from '../KnowledgeField'
 import { ModeProfileSelect } from '../ModeProfileSelect'
@@ -52,24 +53,26 @@ export function ScreenshotSection({
       <SettingsCard Icon={SquareTerminal} title="AI 与提示词">
         <div className="space-y-4">
           {isMac && (
-            <Field
-              label={<label htmlFor="screenshot-agent-enabled">Agent 测试</label>}
-              note={
-                <span id="screenshot-agent-note">
-                  新截图对话的图片和你输入的问题会交给已登录的 Codex CLI。需安装 Node.js 22
-                  或更新版本。Agent 会在本机离线沙箱里运行 JavaScript
-                  测试，返回完整解答、代码和测试结果。
-                </span>
-              }
-              noteLayout="stacked"
-            >
-              <Switch
-                id="screenshot-agent-enabled"
-                aria-describedby="screenshot-agent-note"
-                checked={screenshotAgentEnabled}
-                onCheckedChange={(checked) => updateSetting('screenshotAgentEnabled', checked)}
-              />
-            </Field>
+            <>
+              <Field
+                label={<label htmlFor="screenshot-agent-enabled">Agent 测试</label>}
+                note={
+                  <span id="screenshot-agent-note">
+                    新截图对话的图片和你输入的问题会交给已登录的 Codex CLI。Agent
+                    会在本机离线沙箱里运行代码，返回完整解答、代码和测试结果。
+                  </span>
+                }
+                noteLayout="stacked"
+              >
+                <Switch
+                  id="screenshot-agent-enabled"
+                  aria-describedby="screenshot-agent-note"
+                  checked={screenshotAgentEnabled}
+                  onCheckedChange={(checked) => updateSetting('screenshotAgentEnabled', checked)}
+                />
+              </Field>
+              <AgentRuntimeSettings />
+            </>
           )}
           <ModeProfileSelect mode="screenshot" onEdit={onEditProfile} />
           <SceneEditor mode="screenshot" />

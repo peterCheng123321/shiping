@@ -49,6 +49,7 @@ interface Picker {
 interface Picked {
   region: CaptureRegion
   picker: Picker
+  releasedAt: number
   /** Shift was held as the drag ended: the other of the two 「框选后」 behaviours */
   shift: boolean
 }
@@ -105,9 +106,24 @@ export async function pickScreenshot({
 } = {}): Promise<PickedScreenshot | null> {
   const picked = await pick('screenshot', null, append, askFirst)
   if (!picked) return null
-  const releasedAt = performance.now()
   const screenshot = cropScreenshot(picked.picker.capture, picked.picker.display, picked.region)
-  return { screenshot, ask: picked.shift !== askFirst, releasedAt }
+  return { screenshot, ask: picked.shift !== askFirst, releasedAt: picked.releasedAt }
+}
+
+/** The picker paints in logical pixels. Keep the original frame for the actual crop. */
+function pickerPreview(capture: NativeImage, display: Display): string {
+  const { width, height } = capture.getSize()
+  const scale = Math.min(1, display.size.width / width, display.size.height / height)
+  const preview =
+    scale < 1
+      ? capture.resize({
+          width: Math.max(1, Math.round(width * scale)),
+          height: Math.max(1, Math.round(height * scale)),
+          quality: 'good'
+        })
+      : capture
+  const image = preview.isEmpty() ? capture : preview
+  return `data:image/jpeg;base64,${image.toJPEG(90).toString('base64')}`
 }
 
 /**
@@ -154,7 +170,7 @@ async function pick(
     asking = askFirst
     savedRegion = current
     pickers = screens.map(({ display, capture }) => {
-      const image = `data:image/jpeg;base64,${capture.toJPEG(90).toString('base64')}`
+      const image = pickerPreview(capture, display)
       return { display, capture, image, window: createPickerWindow(display) }
     })
     armTimeout(PICKER_SHOW_TIMEOUT)
@@ -293,6 +309,8 @@ ipcMain.on('finish-region-picker', (event, rect: RegionRect | null, shift?: bool
   finish({
     region: { displayId: String(picker.display.id), x, y, width, height },
     picker,
+    // Count window teardown and encoding in release-to-answer timing.
+    releasedAt: performance.now(),
     shift: shift === true
   })
 })

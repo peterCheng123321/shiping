@@ -16,7 +16,8 @@ const TITLES: Record<AppMode, string> = {
 
 export function AppHeader({ mode }: { mode: AppMode }) {
   const navigate = useNavigate()
-  const { ignoreMouse, update } = useAppStore()
+  const ignoreMouse = useAppStore((state) => state.ignoreMouse)
+  const update = useAppStore((state) => state.updateStatus.release)
   // A shortcut or a toolbar hover can switch either unnoticed, so both stay in view
   const sceneName = useSettingsStore((state) => {
     const id = mode === 'screenshot' ? state.activeSceneId : state.conversationSceneId
@@ -56,10 +57,11 @@ export function AppHeader({ mode }: { mode: AppMode }) {
         {update && (
           // Details and the download are on the help page
           <button
+            type="button"
             className="cursor-pointer rounded-sm bg-emerald-600 px-1 text-[10px] leading-4 text-white [-webkit-app-region:no-drag] hover:bg-emerald-500"
             onClick={() => navigate('/help')}
           >
-            有新版本
+            {update.phase === 'downloaded' ? '重启以更新' : '有新版本'}
           </button>
         )}
       </div>

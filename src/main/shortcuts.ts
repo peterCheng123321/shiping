@@ -43,6 +43,7 @@ import {
 } from './take-screenshot'
 import { pickCaptureRegion, pickScreenshot } from './region-picker'
 import type { CaptureRegion } from '../shared/capture-region'
+import type { AgentLanguageSetting } from '../shared/screenshot-agent-runtime'
 import { saveScreenshotToDisk } from './save-screenshot'
 import { copyAnswerManually, handleFinishedAnswer } from './save-code'
 import { getSolutionStream, getFollowUpStream } from './ai'
@@ -154,6 +155,7 @@ let failedFollowUp: FollowUpAttempt | null = null
 // Conversation history tracking
 let conversationMessages: ModelMessage[] = []
 let conversationBackend: ScreenshotBackend = 'model'
+let conversationAgentLanguage: AgentLanguageSetting = 'auto'
 
 function captureBackend(append: boolean): ScreenshotBackend {
   if (append) return conversationBackend
@@ -942,7 +944,12 @@ async function* agentAnswer(
   const request = [context.join('\n\n'), question && `本轮追问：\n${question}`]
     .filter(Boolean)
     .join('\n\n')
-  for await (const delta of runScreenshotAgent({ images, question: request, signal })) {
+  for await (const delta of runScreenshotAgent({
+    images,
+    question: request,
+    language: conversationAgentLanguage,
+    signal
+  })) {
     yield { kind: 'text', delta }
   }
 }
@@ -976,6 +983,7 @@ async function startScreenshotConversation(
     mainWindow.webContents.send('transcription-cleared')
   }
   conversationBackend = backend
+  conversationAgentLanguage = settings.screenshotAgentLanguage
   conversationMessages = [
     {
       role: 'user',
