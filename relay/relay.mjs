@@ -124,6 +124,7 @@ const SECURITY_HEADERS = {
  * @param {string} [options.hostKey] What the host must present; without one `/host` is refused
  * @param {number} [options.maxViewers]
  * @param {(count: number) => void} [options.onViewers] Called whenever a viewer comes or goes
+ * @param {() => unknown} [options.readState] Current state of the in-process host when a viewer joins
  * @param {(action: string) => { ok: boolean, message?: string } | Promise<{ ok: boolean, message?: string }>} [options.onCommand] Runs a viewer's command in-process, for 局域网 where the app is the host
  * @param {(message: string) => void} [options.log]
  */
@@ -133,6 +134,7 @@ export function createRelay({
   hostKey = '',
   maxViewers = 10,
   onViewers = () => {},
+  readState,
   onCommand = null,
   log = () => {}
 }) {
@@ -289,9 +291,10 @@ export function createRelay({
   }
 
   function publish(data) {
-    lastState = JSON.stringify({ type: 'state', data })
+    const frame = JSON.stringify({ type: 'state', data })
+    if (!readState) lastState = frame
     for (const viewer of viewers) {
-      if (viewer.readyState === WebSocket.OPEN) viewer.send(lastState)
+      if (viewer.readyState === WebSocket.OPEN) viewer.send(frame)
     }
   }
 
@@ -363,7 +366,8 @@ export function createRelay({
     viewers.add(ws)
     log(`viewer connected, now ${viewers.size}`)
     sendJSON(ws, { type: 'host', online: hostOnline() })
-    if (lastState) ws.send(lastState)
+    if (readState) sendJSON(ws, { type: 'state', data: readState() })
+    else if (lastState) ws.send(lastState)
     viewersChanged()
 
     ws.on('message', (raw) => {

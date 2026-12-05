@@ -1,7 +1,22 @@
-import { findProvider, knownVision } from './providers'
+import { findProvider, knownVision, normalizeBaseURL } from './providers'
+import { DEFAULT_API_BASE_URL } from '../../../shared/api-profile'
 import type { ApiProfile, ReasoningEffort } from '../../../shared/api-profile'
 
 export type { ApiProfile, ReasoningEffort }
+
+/** The platform list can be unavailable or omit modalities. Keep what these profiles have learned. */
+export function savedModelsAt(
+  profiles: ApiProfile[],
+  baseURL: string
+): Map<string, boolean | undefined> {
+  const endpoint = normalizeBaseURL(baseURL || DEFAULT_API_BASE_URL)
+  const models = new Map<string, boolean | undefined>()
+  for (const p of profiles) {
+    if (!p.model || normalizeBaseURL(p.apiBaseURL || DEFAULT_API_BASE_URL) !== endpoint) continue
+    if (models.get(p.model) === undefined || p.vision === false) models.set(p.model, p.vision)
+  }
+  return models
+}
 
 /** 「思考强度」 as the settings page and the profile tags name it */
 export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {

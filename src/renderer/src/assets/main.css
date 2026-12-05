@@ -1,5 +1,9 @@
 @import './base.css';
 
+:root[data-window-hidden] :is(.animate-spin, .animate-pulse) {
+  animation-play-state: paused;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -31,6 +35,12 @@
   @apply h-[calc(100vh-36px)];
   background: var(--app-surface-bg);
   color: var(--app-surface-fg);
+}
+
+.coder-page #app-content {
+  flex: 1;
+  min-height: 0;
+  height: auto;
 }
 
 /* 对话模式: one surface under the columns and the status bar; each column scrolls on its own */

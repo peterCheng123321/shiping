@@ -14,8 +14,8 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
-// SHA-1 of the "Interview Coder CN" certificate; a new one changes every user's TCC entry
-const CERT_SHA1 = 'CD7CAF3BDF9CE72B08E6141A7D186D1CCC9DDA3A'
+// Fingerprint of this fork's release identity; rotating it changes the macOS TCC entry.
+const CERT_SHA1 = 'C34647A82E1B47D93BA9345EF6F187CC02D3274A'
 
 function hasCertificate(keychain) {
   const args = ['find-identity', '-p', 'codesigning']

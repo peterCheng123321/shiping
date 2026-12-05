@@ -1,11 +1,14 @@
 import { create } from 'zustand'
+import { createWindowView } from './app'
 import type { ConversationSnapshot, HintCard, Utterance } from '../../../../shared/conversation'
+import type { MeasuredSession } from '../../../../shared/round-metrics'
 
 /**
  * 对话模式's page state: a copy of what main holds (see main conversation.ts),
  * refreshed from a snapshot on mount and kept current by its events.
  */
 interface ConversationState {
+  metricHistory: MeasuredSession[]
   utterances: Utterance[]
   hints: HintCard[]
   errorMessage: string | null
@@ -21,7 +24,7 @@ interface ConversationStore extends ConversationState {
   upsertHint: (card: HintCard) => void
   removeHint: (id: number) => void
   appendHintText: (chunks: Map<number, string>) => void
-  clear: () => void
+  clear: (metricHistory?: MeasuredSession[]) => void
   setErrorMessage: (message: string | null) => void
   setFocusedHintId: (id: number | null) => void
 }
@@ -29,9 +32,11 @@ interface ConversationStore extends ConversationState {
 export const useConversationStore = create<ConversationStore>()((set) => ({
   utterances: [],
   hints: [],
+  metricHistory: [],
   errorMessage: null,
   focusedHintId: null,
-  applySnapshot: ({ utterances, hints }) => set({ utterances, hints }),
+  applySnapshot: ({ utterances, hints, metricHistory = [] }) =>
+    set({ utterances, hints, metricHistory }),
   upsertUtterance: (utterance) =>
     set((state) => {
       const index = state.utterances.findIndex((u) => u.id === utterance.id)
@@ -61,7 +66,10 @@ export const useConversationStore = create<ConversationStore>()((set) => ({
         chunks.has(h.id) ? { ...h, text: h.text + chunks.get(h.id) } : h
       )
     })),
-  clear: () => set({ utterances: [], hints: [], errorMessage: null, focusedHintId: null }),
+  clear: (metricHistory = []) =>
+    set({ utterances: [], hints: [], errorMessage: null, focusedHintId: null, metricHistory }),
   setErrorMessage: (errorMessage) => set({ errorMessage }),
   setFocusedHintId: (focusedHintId) => set({ focusedHintId })
 }))
+
+export const useConversationView = createWindowView(useConversationStore)

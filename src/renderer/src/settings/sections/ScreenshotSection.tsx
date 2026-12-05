@@ -15,6 +15,7 @@ import {
   type ScreenshotDisplay,
   type SnipMode
 } from '@/lib/store/settings'
+import { isMac } from '@/lib/utils/env'
 import { CaptureTargetFields } from '../CaptureTargetFields'
 import { KnowledgeField } from '../KnowledgeField'
 import { ModeProfileSelect } from '../ModeProfileSelect'
@@ -30,6 +31,7 @@ export function ScreenshotSection({
 }) {
   const {
     screenshotDisplay,
+    screenshotAgentEnabled,
     snipMode,
     screenshotAutoSave,
     screenshotDir,
@@ -49,6 +51,26 @@ export function ScreenshotSection({
     <>
       <SettingsCard Icon={SquareTerminal} title="AI 与提示词">
         <div className="space-y-4">
+          {isMac && (
+            <Field
+              label={<label htmlFor="screenshot-agent-enabled">Agent 测试</label>}
+              note={
+                <span id="screenshot-agent-note">
+                  新截图对话的图片和你输入的问题会交给已登录的 Codex CLI。需安装 Node.js 22
+                  或更新版本。Agent 会在本机离线沙箱里运行 JavaScript
+                  测试，返回完整解答、代码和测试结果。
+                </span>
+              }
+              noteLayout="stacked"
+            >
+              <Switch
+                id="screenshot-agent-enabled"
+                aria-describedby="screenshot-agent-note"
+                checked={screenshotAgentEnabled}
+                onCheckedChange={(checked) => updateSetting('screenshotAgentEnabled', checked)}
+              />
+            </Field>
+          )}
           <ModeProfileSelect mode="screenshot" onEdit={onEditProfile} />
           <SceneEditor mode="screenshot" />
           <KnowledgeField mode="screenshot" onOpen={onOpenKnowledge} />
@@ -73,7 +95,7 @@ export function ScreenshotSection({
               <SelectContent>
                 <SelectItem value="none">不展示</SelectItem>
                 <SelectItem value="count">卡片显示截图数量</SelectItem>
-                <SelectItem value="gallery">显示全部缩略图（默认）</SelectItem>
+                <SelectItem value="gallery">显示最近 5 张缩略图（默认）</SelectItem>
               </SelectContent>
             </Select>
           </Field>

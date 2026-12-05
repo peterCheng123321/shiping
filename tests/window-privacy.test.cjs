@@ -8,8 +8,20 @@ const load = require('./load-source.cjs')
 class Window extends EventEmitter {
   destroyed = false
   protection = []
+  opacity = 1
+  opacityWrites = []
   isDestroyed() {
     return this.destroyed
+  }
+  isVisible() {
+    return !!this.visible
+  }
+  getOpacity() {
+    return this.opacity
+  }
+  setOpacity(opacity) {
+    this.opacityWrites.push(opacity)
+    this.opacity = opacity
   }
   setContentProtection(enabled) {
     this.protection.push(enabled)
@@ -24,6 +36,144 @@ class Window extends EventEmitter {
     this.hiddenInMissionControl = hidden
   }
 }
+
+test('a native hide starts transparent on macOS and keeps the opacity for the next show', () => {
+  const privacy = load('src/main/window-privacy.ts')
+  const bar = new Window()
+  bar.visible = true
+  bar.opacity = 0.8
+  bar.hide = () => {
+    assert.equal(bar.opacity, process.platform === 'darwin' ? 0 : 0.8)
+    bar.visible = false
+  }
+  privacy.hideWindowWithoutFade(bar)
+  assert.equal(bar.isVisible(), false)
+  assert.equal(bar.getOpacity(), 0.8)
+})
+
+test('a full capture conceals all app windows across an empty-frame retry and restores before encoding', async () => {
+  const display = { id: 7, size: { width: 180, height: 90 }, displayFrequency: 60 }
+  const settings = { captureRegion: null, captureScreen: '7' }
+  const main = new Window()
+  const toolbar = new Window()
+  const hidden = new Window()
+  const lateMiniBar = new Window()
+  toolbar.opacity = 0.8
+  hidden.opacity = 0
+  let reads = 0
+  const image = {
+    isEmpty: () => false,
+    getSize: () => display.size,
+    toPNG() {
+      assert.deepEqual(
+        [main.opacity, toolbar.opacity, hidden.opacity, lateMiniBar.opacity],
+        [1, 0.5, 0, 1]
+      )
+      return Buffer.from('clean desktop')
+    }
+  }
+  const run = load.createLoader({
+    electron: {
+      ipcMain: { handle: () => undefined },
+      screen: { getAllDisplays: () => [display] },
+      desktopCapturer: {
+        getSources: async ({ types, thumbnailSize }) => {
+          assert.deepEqual(types, ['screen'])
+          assert.deepEqual(thumbnailSize, display.size)
+          assert.deepEqual([main.opacity, toolbar.opacity, hidden.opacity], [0, 0, 0])
+          if (++reads === 1) {
+            privacy.setWindowOpacity(toolbar, 0.5)
+            privacy.registerStealthWindow(lateMiniBar, 'mini')
+            return [{ display_id: '7', thumbnail: { isEmpty: () => true } }]
+          }
+          assert.equal(lateMiniBar.opacity, 0)
+          return [{ display_id: '7', thumbnail: image }]
+        }
+      }
+    },
+    './settings': { settings }
+  })
+  const privacy = run('src/main/window-privacy.ts')
+  privacy.setStealthEnabled(false)
+  privacy.registerStealthWindow(main, 'app', true)
+  privacy.registerStealthWindow(toolbar, 'toolbar')
+  privacy.registerStealthWindow(hidden, 'hidden')
+  const { takeScreenshot } = run('src/main/take-screenshot.ts')
+  const screenshot = await takeScreenshot()
+  assert.equal(reads, 2)
+  assert.equal(main.protection.at(-1), false)
+  assert.equal(screenshot.readPng().toString(), 'clean desktop')
+})
+
+test('overlapping captures and cancellation preserve visibility until the last live reader leaves', async () => {
+  const privacy = load('src/main/window-privacy.ts')
+  const main = new Window()
+  const closing = new Window()
+  privacy.registerStealthWindow(main, 'app', true)
+  privacy.registerStealthWindow(closing, 'toolbar')
+
+  const old = new AbortController()
+  const oldEntered = Promise.withResolvers()
+  const oldFrame = Promise.withResolvers()
+  const obsolete = privacy.withWindowsHiddenForCapture(
+    { signal: old.signal, refreshRate: 60 },
+    () => {
+      oldEntered.resolve()
+      return oldFrame.promise
+    }
+  )
+  await oldEntered.promise
+  const newer = new AbortController()
+  const newEntered = Promise.withResolvers()
+  const newFrame = Promise.withResolvers()
+  old.abort()
+  const current = privacy.withWindowsHiddenForCapture(
+    { signal: newer.signal, refreshRate: 60 },
+    () => {
+      newEntered.resolve()
+      return newFrame.promise
+    }
+  )
+  await newEntered.promise
+  assert.deepEqual(main.opacityWrites, [0])
+  closing.destroyed = true
+  closing.emit('closed')
+  oldFrame.resolve()
+  await assert.rejects(obsolete, { name: 'AbortError' })
+  assert.equal(main.opacity, 0)
+  newer.abort()
+  await Promise.resolve()
+  assert.equal(
+    main.opacity,
+    1,
+    'stop restores the window while the native capture is still pending'
+  )
+  newFrame.resolve()
+  await assert.rejects(current, { name: 'AbortError' })
+  assert.deepEqual(main.opacityWrites, [0, 1])
+  assert.deepEqual(closing.opacityWrites, [0])
+})
+
+test('a failed capture keeps a user hide performed during the read', async () => {
+  const privacy = load('src/main/window-privacy.ts')
+  const main = new Window()
+  const toolbar = new Window()
+  toolbar.opacity = 0.65
+  privacy.registerStealthWindow(main, 'app', true)
+  privacy.registerStealthWindow(toolbar, 'toolbar')
+  await assert.rejects(
+    privacy.withWindowsHiddenForCapture(
+      { signal: new AbortController().signal, refreshRate: 0 },
+      async () => {
+        privacy.setWindowOpacity(main, 0)
+        throw new Error('desktop unavailable')
+      }
+    ),
+    /desktop unavailable/
+  )
+  assert.equal(main.opacity, 0)
+  assert.equal(toolbar.opacity, 0.65)
+})
 
 test('settings toggle applies to all windows, survives restore, and reaches later pickers', () => {
   const handlers = new Map()

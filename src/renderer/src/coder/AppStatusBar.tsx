@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react'
-import { Pointer, PointerOff, OctagonX, MessageCircle, Copy } from 'lucide-react'
-import { useSolutionStore } from '@/lib/store/solution'
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  Camera,
+  Copy,
+  ImagePlus,
+  OctagonX,
+  Pointer,
+  PointerOff
+} from 'lucide-react'
+import { useSolutionView } from '@/lib/store/solution'
 import { useShortcutsStore } from '@/lib/store/shortcuts'
 import { useAppStore } from '@/lib/store/app'
 import { useSettingsStore } from '@/lib/store/settings'
@@ -8,8 +17,7 @@ import { formatDuration } from '@/lib/utils/duration'
 import { useElapsed } from '@/lib/use-elapsed'
 import ShortcutRenderer from '@/components/ShortcutRenderer'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogTitle, DialogContent, DialogFooter } from '@/components/ui/dialog'
-import { Textarea } from '@/components/ui/textarea'
+import { FollowUpForm } from './FollowUpForm'
 
 /** Whether the window is up for 框选识别's answer and holds the keyboard; main says when it ends */
 function useSnipSession(): boolean {
@@ -21,224 +29,172 @@ function useSnipSession(): boolean {
   return active
 }
 
-export function AppStatusBar() {
-  const {
-    isLoading: isReceivingSolution,
-    setIsLoading,
-    screenshotData,
-    solutionChunks,
-    setDurationMs
-  } = useSolutionStore()
-  const { ignoreMouse } = useAppStore()
-  const { shortcuts } = useShortcutsStore()
+export function AppStatusBar({ atTop }: { atTop: boolean }) {
+  const conversationId = useSolutionView((state) => state.conversationId)
+  const hasScreenshots = useSolutionView((state) => state.screenshotTotal > 0)
+  const isCapturing = useSolutionView((state) => state.capture?.kind === 'capturing')
+  const busy = useSolutionView((state) => state.isLoading || state.capture?.kind === 'capturing')
+  const hasOutput = useSolutionView(
+    (state) => !!(state.currentRound.answer || state.currentRound.reasoning)
+  )
+  const canCopy = useSolutionView(
+    (state) => !!state.currentRound.answer || state.previousRounds.some((round) => !!round.answer)
+  )
+  const ignoreMouse = useAppStore((state) => state.ignoreMouse)
+  const shortcuts = useShortcutsStore((state) => state.shortcuts)
   const hideShortcutHints = useSettingsStore((state) => state.hideShortcutHints)
-  const [isDialogOpen, setIsDialogOpen] = useState(false)
-  const [questionInput, setQuestionInput] = useState('')
   const elapsed = useElapsed()
   const snipSession = useSnipSession()
-  const hasActiveConversation = screenshotData && solutionChunks.length > 0
-  // Esc 隐藏窗口 is a hint after 新开对话, and Esc works exactly while it is shown: not
-  // while the answer streams, nor with the hints hidden, nor with the follow-up
-  // dialog open (Esc closes that instead)
-  const canDismiss =
-    snipSession && !!hasActiveConversation && !isReceivingSolution && !hideShortcutHints
-  // Come here by 框选识别, the next part is likelier framed too; unless that key was cleared
-  const append =
-    snipSession && shortcuts.snipAppendScreenshot?.key
-      ? { key: shortcuts.snipAppendScreenshot.key, label: '框选追加截图' }
-      : { key: shortcuts.appendScreenshot.key, label: '追加截图' }
+  const canDismiss = snipSession && hasScreenshots && !busy && !hideShortcutHints
+  const MoveIcon = atTop ? ArrowDownToLine : ArrowUpToLine
 
   useEffect(() => {
-    if (!canDismiss || isDialogOpen) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
-      e.preventDefault()
+    if (!canDismiss) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== 'Escape' ||
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229
+      )
+        return
+      event.preventDefault()
       void window.api.hideMainWindow()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [canDismiss, isDialogOpen])
+  }, [canDismiss])
 
-  useEffect(() => {
-    // Main measures the request and reports once, so nothing ticks here
-    window.api.onSolutionDuration((ms) => setDurationMs(ms))
-    return () => {
-      window.api.removeSolutionDurationListener()
+  const captureActions = [
+    {
+      action: snipSession ? 'snipAppendScreenshot' : 'appendScreenshot',
+      label: snipSession ? '框选追加截图' : '追加截图',
+      Icon: ImagePlus
+    },
+    {
+      action: snipSession ? 'snipScreenshot' : 'takeScreenshot',
+      label: snipSession ? '框选问新题' : '截图问新题',
+      Icon: Camera
     }
-  }, [setDurationMs])
-
-  const handleStop = () => {
-    setIsLoading(false)
-    void window.api.stopSolutionStream()
-  }
-
-  const handleCopyAnswer = () => {
-    void window.api.triggerAction('copyAnswer')
-  }
-
-  const handleFollowUpClick = () => {
-    setIsDialogOpen(true)
-  }
-
-  const handleDialogClose = () => {
-    setIsDialogOpen(false)
-    setQuestionInput('')
-  }
-
-  const handleSubmitQuestion = async () => {
-    if (!questionInput.trim()) return
-
-    setIsLoading(true)
-    setIsDialogOpen(false)
-    const question = questionInput.trim()
-    setQuestionInput('')
-
-    try {
-      const result = await window.api.sendFollowUpQuestion(question)
-      // Rejected before streaming (e.g. no API key), so no event will end the spinner
-      if (!result?.success) setIsLoading(false)
-    } catch (error) {
-      console.error('Error sending follow-up question:', error)
-      setIsLoading(false)
-    }
-  }
+  ] as const
 
   return (
-    <div className="absolute bottom-0 flex items-center justify-between w-full text-app-status-fg bg-app-status px-4 pb-1">
-      <div>
-        {isReceivingSolution ? (
-          <div className="flex items-center space-x-2">
-            <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-r-2 border-[currentColor]"></div>
-            <span className="text-sm">正在生成...</span>
-            {elapsed !== null && (
-              <span className="text-sm tabular-nums opacity-70">{formatDuration(elapsed)}</span>
-            )}
-            <div className="fixed bottom-4 left-1/2 -translate-x-1/2 flex justify-center z-50 pointer-events-none">
-              <Button
-                variant="secondary"
-                className="h-8 px-4 text-base shadow-lg pointer-events-auto"
-                onClick={handleStop}
-              >
-                <OctagonX className="w-4 h-4" />
-                停止生成
+    <section aria-label="截图操作栏" className="min-w-0 shrink-0 bg-app-surface">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 bg-app-status px-3 py-1 text-app-status-fg">
+        {hasScreenshots && <FollowUpForm key={conversationId} busy={busy} />}
+        {busy ? (
+          <div className="flex items-center gap-2 text-sm">
+            <span aria-hidden="true" className="flex size-4 shrink-0 items-center justify-center">
+              {isCapturing || !hasOutput ? (
+                <span className="size-4 animate-spin rounded-full border-r-2 border-b-2 border-current motion-reduce:animate-none" />
+              ) : (
+                <span className="size-1.5 rounded-full bg-current" />
+              )}
+            </span>
+            {isCapturing ? '正在截图…' : '正在生成…'}
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="h-7 gap-1.5 px-2 text-xs"
+              onClick={() => void window.api.stopSolutionStream()}
+            >
+              <OctagonX aria-hidden />
+              {isCapturing ? '取消截图' : '停止生成'}
+              {!hideShortcutHints && shortcuts.stopSolutionStream.key && (
                 <ShortcutRenderer
                   shortcut={shortcuts.stopSolutionStream.key}
-                  className="inline-block border bg-transparent py-0 px-1"
+                  className="hidden px-1 py-0 text-xs md:inline"
                 />
-              </Button>
-            </div>
+              )}
+            </Button>
           </div>
-        ) : (
-          <div className="flex items-center space-x-2 pointer-events-none opacity-50 text-sm gap-1">
-            {/* Next to 正在生成 the number reads as elapsed time; on its own it needs a label */}
-            {elapsed !== null && (
-              <span className="tabular-nums">用时 {formatDuration(elapsed)}</span>
-            )}
-            {hasActiveConversation && !hideShortcutHints && (
-              <>
-                <span>
+        ) : hasScreenshots ? (
+          <div className="flex flex-wrap items-center gap-0.5" role="group" aria-label="截图操作">
+            {captureActions.map(({ action, label, Icon }) => (
+              <Button
+                key={action}
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={label}
+                className="h-7 cursor-pointer gap-1 px-2 text-xs max-[560px]:has-[>svg]:px-1.5"
+                onClick={() => void window.api.triggerAction(action)}
+              >
+                <Icon aria-hidden />
+                {label}
+                {!hideShortcutHints && shortcuts[action].key && (
                   <ShortcutRenderer
-                    shortcut={append.key}
-                    className="inline-block scale-75 text-xs border border-current bg-transparent py-0 px-1 ml-1"
+                    shortcut={shortcuts[action].key}
+                    className="hidden border border-app-chip-border bg-app-chip px-1 py-0 text-[10px] text-app-chip-fg min-[850px]:inline"
                   />
-                  {append.label}
-                </span>
-                <span>
-                  <ShortcutRenderer
-                    shortcut={shortcuts.takeScreenshot.key}
-                    className="inline-block scale-75 text-xs border border-current bg-transparent py-0 px-1"
-                  />
-                  新开对话
-                </span>
-                {canDismiss && (
-                  <span>
-                    <ShortcutRenderer
-                      shortcut="Esc"
-                      className="inline-block scale-75 text-xs border border-current bg-transparent py-0 px-1"
-                    />
-                    隐藏窗口
-                  </span>
                 )}
-              </>
+              </Button>
+            ))}
+            {canCopy && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label="复制回答"
+                className="h-7 cursor-pointer gap-1 px-2 text-xs max-[560px]:size-7 max-[560px]:has-[>svg]:px-0"
+                onClick={() => void window.api.triggerAction('copyAnswer')}
+              >
+                <Copy aria-hidden />
+                <span className="max-[560px]:hidden">复制回答</span>
+              </Button>
             )}
           </div>
-        )}
-      </div>
-      <div className="flex items-center space-x-4 select-none">
-        {/* Copy Answer & Follow-up Question Buttons */}
-        {hasActiveConversation && !isReceivingSolution && (
-          <div className="flex items-center gap-1">
-            {/* No `title`: a native tooltip draws outside the window's content protection */}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleCopyAnswer}
-              aria-label="复制回答"
-              className="h-7 px-2.5 text-xs cursor-pointer"
-            >
-              <Copy className="w-4 h-4" />
-              <span className="max-[560px]:hidden">复制回答</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleFollowUpClick}
-              className="h-7 px-3 text-xs cursor-pointer"
-              disabled={isReceivingSolution}
-            >
-              <MessageCircle className="w-4 h-4 mr-1" />
-              追问问题
-            </Button>
-          </div>
-        )}
-        {/* Mouse Status Indicator */}
-        <div className="flex items-center">
+        ) : null}
+        <div className="ml-auto flex items-center gap-2 text-xs max-[560px]:gap-1">
+          {elapsed !== null && (
+            <span className="whitespace-nowrap tabular-nums">
+              {!busy && '用时 '}
+              {elapsed < 1000 && !busy ? `${Math.round(elapsed)} ms` : formatDuration(elapsed)}
+            </span>
+          )}
+          {canDismiss && <span className="whitespace-nowrap">Esc 隐藏窗口</span>}
           {ignoreMouse ? (
-            <>
-              <PointerOff className="w-4 h-4 mr-2" />
-              <span className="text-xs">
-                取消鼠标透传
-                <ShortcutRenderer
-                  shortcut={shortcuts.ignoreOrEnableMouse.key}
-                  className="inline-block scale-75 text-xs border border-current bg-transparent py-0 px-1"
-                />
-              </span>
-            </>
+            <span className="inline-flex items-center gap-1">
+              <PointerOff className="size-4" aria-hidden /> 取消鼠标透传
+              <ShortcutRenderer
+                shortcut={shortcuts.ignoreOrEnableMouse.key}
+                className="border border-current bg-transparent px-1 py-0 text-xs"
+              />
+            </span>
           ) : (
-            <Pointer className="w-4 h-4" />
+            !hasScreenshots && <Pointer className="size-4" aria-hidden />
+          )}
+          {hasScreenshots && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-7 cursor-pointer gap-1 px-1.5 text-xs max-[560px]:has-[>svg]:px-1.5"
+              aria-label={atTop ? '下移操作栏' : '上移操作栏'}
+              onMouseDown={(event) => {
+                if (document.activeElement instanceof HTMLTextAreaElement) event.preventDefault()
+              }}
+              onClick={() => {
+                useSettingsStore
+                  .getState()
+                  .updateSetting('screenshotBarPosition', atTop ? 'bottom' : 'top')
+              }}
+            >
+              <MoveIcon aria-hidden />
+              <span>
+                {atTop ? '下移' : '上移'}
+                <span className="max-[700px]:hidden">操作栏</span>
+              </span>
+            </Button>
+          )}
+          {hasScreenshots && (
+            <span role="status" className="sr-only">
+              {atTop ? '操作栏在答案上方' : '操作栏在答案下方'}
+            </span>
           )}
         </div>
       </div>
-
-      {/* Follow-up Question Dialog */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogTitle className="sr-only">追问问题</DialogTitle>
-        <DialogContent>
-          <div className="py-4">
-            <Textarea
-              placeholder="请输入追问内容，Enter 发送，Shift+Enter 换行"
-              value={questionInput}
-              className="min-h-24"
-              onChange={(e) => setQuestionInput(e.target.value)}
-              autoFocus
-              onKeyDown={(e) => {
-                // As in the 框选 question box; the Enter that commits an input method's text is its own
-                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
-                e.preventDefault()
-                handleSubmitQuestion()
-              }}
-            />
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={handleDialogClose}>
-              取消
-            </Button>
-            <Button onClick={handleSubmitQuestion} disabled={!questionInput.trim()}>
-              发送
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
+    </section>
   )
 }

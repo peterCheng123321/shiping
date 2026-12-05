@@ -19,47 +19,41 @@ export function OverlayToolbar() {
   // This window's store is a copy loaded from localStorage when it opened, right
   // at first paint; later changes are only seen through main's pushes below
   const [buttons, setButtons] = useState(() => useSettingsStore.getState().toolbarButtons)
-  const syncAppState = useAppStore((state) => state.syncAppState)
   const inConversationPage = useAppStore((state) => state.inConversationPage)
   const mode = inConversationPage ? 'conversation' : 'screenshot'
   const listening = useAppStore((state) => state.listening === mode)
   const listenFailed = useAppStore((state) => state.listenFailed)
   const actions = shownToolbarActions(mode, buttons)
 
-  // This window's store is its own copy, so the state main pushes has to be
-  // relayed here; otherwise the toolbar's own buttons show stale state. The
-  // page may have been reported before this window loaded, hence the fetch
+  // A button choice can change while this window is opening, before its IPC
+  // listener mounts. Read main's snapshot after subscribing and prefer a newer push.
   useEffect(() => {
-    window.api.getAppState().then((state) => syncAppState(state))
-    window.api.onSyncAppState((state) => syncAppState(state))
-    return () => {
-      window.api.removeSyncAppStateListener()
-    }
-  }, [syncAppState])
-
-  // This window has its own settings store copy, so main pushes the live value.
-  // The theme is left to App.tsx on load — this window shares localStorage with
-  // the main window, and main's copy may still hold its startup default here.
-  useEffect(() => {
-    window.api.getAppSettings().then((settings) => {
-      setHoverDelay(settings.toolbarHoverDelay || 0)
-    })
+    let acceptInitial = true
     window.api.onSyncToolbarSettings(({ hoverDelay, theme, buttons }) => {
+      acceptInitial = false
       setHoverDelay(hoverDelay || 0)
       applyTheme(theme)
       setButtons(buttons)
     })
+    void window.api.getAppSettings().then((settings) => {
+      if (!acceptInitial) return
+      setHoverDelay(settings.toolbarHoverDelay || 0)
+      applyTheme(settings.theme)
+      setButtons(settings.toolbarButtons)
+    })
     return () => {
+      acceptInitial = false
       window.api.removeSyncToolbarSettingsListener()
     }
   }, [])
 
   return (
     <div className="overlay-toolbar overlay-toolbar-root">
-      {actions.map(({ action, Icon }) => (
+      {actions.map(({ action, Icon, label }) => (
         <ToolbarButton
           key={action}
           action={action}
+          label={label}
           hoverDelay={hoverDelay}
           {...(action === 'toggleTranscription'
             ? micButton(listening, listenFailed)
@@ -84,11 +78,13 @@ export function OverlayToolbar() {
  */
 export function ToolbarButton({
   action,
+  label,
   Icon,
   hoverDelay,
   className
 }: {
   action: ToolbarActionName
+  label: string
   Icon: LucideIcon
   hoverDelay: number
   /** A state the button shows, such as the 极简悬浮条's microphone */
@@ -124,6 +120,7 @@ export function ToolbarButton({
     <Button
       variant="ghost"
       size="icon"
+      aria-label={label}
       className={className}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={cancelDwell}

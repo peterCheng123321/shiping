@@ -5,22 +5,21 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { ScrollPanel } from '@/components/ScrollPanel'
 import MarkdownRenderer from '@/components/MarkdownRenderer'
+import { HintSessions, RoundPerformance } from '@/components/RoundPerformance'
 import ShortcutRenderer from '@/components/ShortcutRenderer'
 import { useSettingsStore } from '@/lib/store/settings'
 import { useShortcutsStore } from '@/lib/store/shortcuts'
-import { useTranscriptionStore } from '@/lib/store/transcription'
-import { useConversationStore } from '@/lib/store/conversation'
+import { useTranscriptionView } from '@/lib/store/transcription'
+import { useConversationView } from '@/lib/store/conversation'
+import { pageStep, usePanelPaging } from '@/lib/use-panel-paging'
 import { isNoReply, type HintCard } from '../../../shared/conversation'
 import { voiceApiKey, voiceKeyLabel } from '../../../shared/transcription'
 import { startListening } from './listening'
 
-/** What one page of scrolling keeps of the previous page, so the eye finds its place */
-const PAGE_OVERLAP = 120
-
 export function HintPanel() {
-  const hints = useConversationStore((state) => state.hints)
-  const errorMessage = useConversationStore((state) => state.errorMessage)
-  const setErrorMessage = useConversationStore((state) => state.setErrorMessage)
+  const hints = useConversationView((state) => state.hints)
+  const errorMessage = useConversationView((state) => state.errorMessage)
+  const setErrorMessage = useConversationView((state) => state.setErrorMessage)
   const transcriptHidden = useSettingsStore((state) => state.conversationTranscriptHidden)
   const updateSetting = useSettingsStore((state) => state.updateSetting)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -28,6 +27,7 @@ export function HintPanel() {
   // Zero on mount, so coming back to the page (from the settings, say) lands on the newest hint
   const lastCount = useRef(0)
   const lastStatuses = useRef(new Map<number, HintCard['status']>())
+  usePanelPaging(panelRef)
 
   // A new hint scrolls to the top of the panel; the stream then fills it in
   // without dragging the view along, so reading from the top is not disturbed.
@@ -56,23 +56,6 @@ export function HintPanel() {
     }
     lastCount.current = hints.length
   }, [hints])
-
-  useEffect(() => {
-    const scroll = (direction: 1 | -1) => () => {
-      const panel = panelRef.current
-      if (!panel) return
-      panel.scrollTo({
-        top: panel.scrollTop + direction * pageStep(panel),
-        behavior: 'smooth'
-      })
-    }
-    window.api.onScrollPageUp(scroll(-1))
-    window.api.onScrollPageDown(scroll(1))
-    return () => {
-      window.api.removeScrollPageUpListener()
-      window.api.removeScrollPageDownListener()
-    }
-  }, [])
 
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -119,7 +102,7 @@ export function HintPanel() {
         {hints.length === 0 ? (
           <EmptyState />
         ) : (
-          hints.map((card) => (
+          hints.map((card, index) => (
             // The newest card keeps a full panel of room under it, else a short
             // one could not scroll to the top: it would stop at the bottom edge
             // with only its first line showing, and grow out of sight from there.
@@ -127,6 +110,8 @@ export function HintPanel() {
             <div key={card.id} className="last:min-h-[100cqh]">
               <HintCardView
                 card={card}
+                previous={hints[index - 1]?.metrics}
+                latest={index === hints.length - 1}
                 ref={(el) => {
                   if (el) cardRefs.current.set(card.id, el)
                   else cardRefs.current.delete(card.id)
@@ -138,11 +123,6 @@ export function HintPanel() {
       </ScrollPanel>
     </section>
   )
-}
-
-/** How far the panel scrolls for one page, by the shortcut or after a long hint */
-function pageStep(panel: HTMLElement): number {
-  return Math.max(panel.clientHeight - PAGE_OVERLAP, panel.clientHeight / 2)
 }
 
 /**
@@ -164,10 +144,20 @@ function revealRest(panel: HTMLElement, card: HTMLElement) {
   })
 }
 
-function HintCardView({ card, ref }: { card: HintCard; ref: (el: HTMLElement | null) => void }) {
-  const setFocusedHintId = useConversationStore((state) => state.setFocusedHintId)
+function HintCardView({
+  card,
+  ref,
+  previous,
+  latest
+}: {
+  card: HintCard
+  ref: (el: HTMLElement | null) => void
+  previous: HintCard['metrics']
+  latest: boolean
+}) {
+  const setFocusedHintId = useConversationView((state) => state.setFocusedHintId)
   // What it answers, for when the transcript column is hidden or scrolled away
-  const question = useConversationStore((state) =>
+  const question = useConversationView((state) =>
     state.utterances
       .filter((u) => u.source !== 'microphone' && u.id >= card.fromId && u.id <= card.toId)
       .map((u) => u.text)
@@ -189,7 +179,9 @@ function HintCardView({ card, ref }: { card: HintCard; ref: (el: HTMLElement | n
         {question && <span className="min-w-0 truncate">「{question}」</span>}
         <span className="ml-auto shrink-0">
           {card.source === 'auto' ? '自动' : '手动'}
-          {card.latencyMs !== undefined && ` · ${(card.latencyMs / 1000).toFixed(1)}s`}
+          {!card.metrics &&
+            card.latencyMs !== undefined &&
+            ` · ${(card.latencyMs / 1000).toFixed(1)}s`}
           {card.status === 'stopped' && ' · 已停止'}
         </span>
       </div>
@@ -216,18 +208,27 @@ function HintCardView({ card, ref }: { card: HintCard; ref: (el: HTMLElement | n
       {card.status === 'error' && (
         <p className="text-sm break-words text-red-400">生成失败：{card.error}</p>
       )}
+      {card.metrics && (
+        <RoundPerformance
+          metrics={card.metrics}
+          previous={previous}
+          mode="conversation"
+          latest={latest}
+        />
+      )}
     </article>
   )
 }
 
 function EmptyState() {
+  const hasMetrics = useConversationView((state) => state.metricHistory.length > 0)
   const navigate = useNavigate()
   const { shortcuts } = useShortcutsStore()
   const keyValue = useSettingsStore(voiceApiKey)
   const keyLabel = useSettingsStore(voiceKeyLabel)
   const hintMode = useSettingsStore((state) => state.conversationHintMode)
-  const isTranscribing = useTranscriptionStore((state) => state.isTranscribing)
-  const hasUtterances = useConversationStore((state) => state.utterances.length > 0)
+  const isTranscribing = useTranscriptionView((state) => state.isTranscribing)
+  const hasUtterances = useConversationView((state) => state.utterances.length > 0)
   const key = (action: string) => (
     <ShortcutRenderer
       shortcut={shortcuts[action].key}
@@ -264,6 +265,12 @@ function EmptyState() {
     // Centred in the panel: its visible height (cqh) less the content's pb-4
     <div className="flex h-[calc(100cqh-1rem)] flex-col items-center justify-center gap-3 px-6 text-center text-sm text-app-muted-fg select-none">
       {content}
+      {hasMetrics && (
+        <details className="w-full max-w-lg text-left text-xs">
+          <summary className="w-fit cursor-pointer">查看历史会话指标</summary>
+          <HintSessions />
+        </details>
+      )}
     </div>
   )
 }

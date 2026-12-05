@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { BrowserWindow, screen } from 'electron'
 import { is } from '@electron-toolkit/utils'
-import { registerStealthWindow } from './window-privacy'
+import { hideWindowWithoutFade, registerStealthWindow, setWindowOpacity } from './window-privacy'
 import {
   TOOLBAR_HEIGHT,
   createToolbarButtons,
@@ -140,7 +140,7 @@ export function showToolbar(): void {
 
 export function hideToolbar(): void {
   if (!toolbarWindow || toolbarWindow.isDestroyed()) return
-  toolbarWindow.hide()
+  hideWindowWithoutFade(toolbarWindow)
 }
 
 /**
@@ -197,7 +197,7 @@ export function sendToToolbar(channel: string, payload: unknown): void {
 export function setToolbarOpacity(opacity: number): void {
   toolbarOpacity = opacity
   if (!toolbarWindow || toolbarWindow.isDestroyed()) return
-  toolbarWindow.setOpacity(opacity)
+  setWindowOpacity(toolbarWindow, opacity)
 }
 
 /**

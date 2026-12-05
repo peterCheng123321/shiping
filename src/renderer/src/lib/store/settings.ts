@@ -14,7 +14,7 @@ import {
   resolveLinkedModel,
   type ModelSwitchReason
 } from '../providers'
-import { createProfile, type ApiProfile } from '../api-profiles'
+import { createProfile, savedModelsAt, type ApiProfile } from '../api-profiles'
 import type { CaptureRegion } from '../../../../shared/capture-region'
 import {
   normalizeReasoningEffort,
@@ -312,6 +312,10 @@ interface Settings {
   toolbarButtons: ToolbarButtons
   /** How the captured screenshots are shown above the solution */
   screenshotDisplay: ScreenshotDisplay
+  /** Use Codex CLI for new screenshot conversations on macOS */
+  screenshotAgentEnabled: boolean
+  /** Where the screenshot page keeps its follow-up field and actions */
+  screenshotBarPosition: 'top' | 'bottom'
   /** 截取哪块屏幕：`cursor` 跟随鼠标，其余为固定屏幕的 `Display.id` */
   captureScreen: string
   /** 只截取某块屏幕上的这块区域；为 null 时截取整个屏幕 */
@@ -405,6 +409,8 @@ interface SettingsStore extends Settings {
   removeProfile: (id: string) => boolean
   /** Make a mode send its requests with this profile */
   setModeProfile: (mode: AppMode, id: string) => void
+  /** Pick a model from the title bar without editing the other mode's shared profile. */
+  setModeModel: (mode: AppMode, model: string, vision?: boolean) => void
   /**
    * Step a mode to its next profile, for the keyboard shortcut. 截图模式 skips
    * the ones known not to take images. Null when there is nothing to step to.
@@ -478,6 +484,8 @@ const defaultSettings: Settings = {
   toolbarHoverDelay: 1000,
   toolbarButtons: createToolbarButtons(),
   screenshotDisplay: 'gallery',
+  screenshotAgentEnabled: false,
+  screenshotBarPosition: 'bottom',
   captureScreen: CAPTURE_SCREEN_CURSOR,
   captureRegion: null,
   snipMode: 'send',
@@ -690,6 +698,49 @@ export const useSettingsStore = create<SettingsStore>()(
         if (!get().apiProfiles.some((p) => p.id === id)) return
         set(mode === 'screenshot' ? { screenshotProfileId: id } : { conversationProfileId: id })
       },
+      setModeModel: (mode, model, vision) => {
+        const state = get()
+        const modeKey = mode === 'screenshot' ? 'screenshotProfileId' : 'conversationProfileId'
+        const source = state.apiProfiles.find((p) => p.id === state[modeKey])
+        if (!source || !model || model === source.model) return
+        const supportsImages =
+          vision ??
+          savedModelsAt(state.apiProfiles, source.apiBaseURL).get(model) ??
+          knownVision(model)
+        if (mode === 'screenshot' && supportsImages === false) return
+        const modelByBaseURL = {
+          ...state.modelByBaseURL,
+          [normalizeBaseURL(source.apiBaseURL)]: model
+        }
+        const patch = { model, vision: supportsImages }
+        const shared = state.screenshotProfileId === state.conversationProfileId
+        if (shared) {
+          const existing = state.apiProfiles.find(
+            (p) =>
+              p.model === model &&
+              (mode !== 'screenshot' || p.vision !== false) &&
+              CREDENTIAL_KEYS.every((key) => key === 'model' || p[key] === source[key])
+          )
+          const next =
+            existing ??
+            createProfile({
+              ...source,
+              ...patch,
+              name: `${source.name} · ${mode === 'screenshot' ? '截图' : '对话'}`
+            })
+          set({
+            [modeKey]: next.id,
+            apiProfiles: existing ? state.apiProfiles : [...state.apiProfiles, next],
+            modelByBaseURL
+          })
+          return
+        }
+        set({
+          apiProfiles: patchProfile(state.apiProfiles, source.id, patch),
+          ...(source.id === state.activeProfileId && { model }),
+          modelByBaseURL
+        })
+      },
       cycleProfile: (mode, step = 1) => {
         const state = get()
         const currentId =
@@ -888,6 +939,7 @@ export const useSettingsStore = create<SettingsStore>()(
       },
       merge: (persisted, current) => {
         const state = { ...current, ...(persisted as Partial<Settings>) }
+        state.screenshotAgentEnabled = state.screenshotAgentEnabled === true
         state.transcriptionProvider = normalizeTranscriptionProvider(state.transcriptionProvider)
         try {
           state.networkProxy = normalizeProxySettings(state.networkProxy)

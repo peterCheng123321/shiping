@@ -1,0 +1,38 @@
+(version 1)
+(deny default)
+
+; macOS's loader needs access to its shared cache before a process can start.
+(import "/System/Library/Sandbox/Profiles/dyld-support.sb")
+
+(allow process-exec process-fork)
+(allow process-info* signal (target same-sandbox))
+(allow sysctl-read)
+(allow system-mac-syscall (mac-policy-name "vnguard"))
+(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))
+
+(allow file-read-metadata file-test-existence
+  (path-ancestors (param "NODE"))
+  (path-ancestors (param "NPM_ROOT"))
+  (path-ancestors (param "WORKSPACE")))
+(allow file-read* file-map-executable
+  (subpath "/System/Library")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/usr/bin")
+  (subpath "/bin")
+  (subpath "/opt/homebrew/Cellar")
+  (subpath "/opt/homebrew/opt")
+  (subpath "/usr/local/Cellar")
+  (subpath "/usr/local/opt")
+  (literal (param "NODE"))
+  (subpath (param "NPM_ROOT"))
+  (subpath (param "WORKSPACE"))
+  (literal "/private/etc/localtime")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom"))
+(allow file-write* (subpath (param "WORKSPACE")) (literal "/dev/null"))
+
+; The relay and transcription tests start their own loopback servers.
+(allow network-bind network-inbound (local ip "localhost:*"))
+(allow network-outbound (remote ip "localhost:*"))

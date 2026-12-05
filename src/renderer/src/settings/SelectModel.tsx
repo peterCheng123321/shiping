@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { ChevronsUpDown, Check, Plus, X, LoaderCircle, RotateCw } from 'lucide-react'
 import { useSettingsStore } from '@/lib/store/settings'
+import { savedModelsAt } from '@/lib/api-profiles'
 import {
   PROVIDERS,
   cjkSpacing,
@@ -35,28 +36,82 @@ interface ModelOption {
  * list the platform reports. For an unrecognised platform every known
  * spelling is listed for reference.
  */
+interface ModelChoicesProps {
+  value: string
+  onChange: (model: string, vision?: boolean) => void
+  baseURL: string
+  platformModels: PlatformModelsState & { reload: () => void }
+  requiresVision?: boolean
+  manageCustom?: boolean
+}
+
+/** Connection feedback for the endpoint being edited. Gateways without a list can still use a typed ID. */
+export function ModelCatalogStatus({ catalog }: { catalog: ModelChoicesProps['platformModels'] }) {
+  if (catalog.status === 'idle') return null
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+      <span role="status">
+        {catalog.status === 'loading'
+          ? '正在获取模型列表…'
+          : catalog.status === 'ready'
+            ? `已获取 ${catalog.models.length} 个平台模型`
+            : catalog.error}
+      </span>
+      {catalog.status !== 'loading' && (
+        <button type="button" onClick={catalog.reload} className="underline">
+          {catalog.status === 'error' ? '重试' : '刷新列表'}
+        </button>
+      )}
+    </div>
+  )
+}
+
 export function SelectModel({
+  id,
+  disabled,
+  className,
+  ...choices
+}: ModelChoicesProps & { id?: string; disabled?: boolean; className?: string }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          id={id}
+          type="button"
+          variant="outline"
+          aria-label={`选择模型，当前${choices.value || '未设置'}`}
+          aria-expanded={open}
+          disabled={disabled}
+          className={cn('w-60 justify-between overflow-hidden', className)}
+        >
+          <span className="truncate">{choices.value || '选择模型'}</span>
+          <ChevronsUpDown className="opacity-50" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent collisionPadding={8} className="w-80 max-w-[calc(100vw-16px)] p-0">
+        <ModelChoices {...choices} onPick={() => setOpen(false)} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function ModelChoices({
   value,
   onChange,
   baseURL,
   platformModels,
-  disabled,
-  className
-}: {
-  value?: string
-  onChange?: (value: string) => void
-  baseURL: string
-  platformModels: PlatformModelsState & { reload: () => void }
-  disabled?: boolean
-  className?: string
-}) {
-  const [open, setOpen] = useState(false)
+  requiresVision = false,
+  manageCustom = true,
+  onPick
+}: ModelChoicesProps & { onPick: () => void }) {
   const [searchValue, setSearchValue] = useState('')
-  const { customModels, customModelsByBaseURL, addCustomModel, removeCustomModel } =
+  const { apiProfiles, customModels, customModelsByBaseURL, addCustomModel, removeCustomModel } =
     useSettingsStore()
 
   const provider = findProvider(baseURL)
   const platform = platformModels.status === 'ready' ? platformModels.models : undefined
+  const saved = useMemo(() => savedModelsAt(apiProfiles, baseURL), [apiProfiles, baseURL])
 
   const groups = useMemo(() => {
     const listed = platform && new Set(platform.map((m) => m.id))
@@ -73,129 +128,112 @@ export function SelectModel({
     const presetIds = new Set(presetGroups.flatMap((g) => g.options.map((o) => o.id)))
 
     const ownCustom = customModelsByBaseURL[normalizeBaseURL(baseURL)] ?? []
-    const custom = [...new Set([...ownCustom, ...customModels])]
+    const customIds = new Set([...ownCustom, ...customModels])
+    const custom = [...new Set([...saved.keys(), ...customIds])]
       .filter((id) => !presetIds.has(id))
-      .map((id): ModelOption => ({ id, isCustom: true }))
-    const customGroup = { heading: '自定义', options: custom }
+      .map((id): ModelOption => ({ id, isCustom: customIds.has(id) }))
+    const customGroup = { heading: '已保存的模型', options: custom }
 
     const platformGroup = platform && buildPlatformGroup(platform, presetIds, custom)
     return provider
       ? [customGroup, ...presetGroups, ...(platformGroup ? [platformGroup] : [])]
       : [customGroup, ...(platformGroup ? [platformGroup] : []), ...presetGroups]
-  }, [provider, platform, baseURL, customModels, customModelsByBaseURL])
+  }, [provider, platform, baseURL, customModels, customModelsByBaseURL, saved])
 
+  const visionById = useMemo(() => {
+    const flags = new Map(saved)
+    for (const m of platform ?? []) if (m.vision !== undefined) flags.set(m.id, m.vision)
+    return flags
+  }, [platform, saved])
   const allOptions = groups.flatMap((g) => g.options)
   const search = searchValue.trim().toLowerCase()
   const matches = (o: ModelOption) => o.id.toLowerCase().includes(search)
   const showCreate = !!search && !allOptions.some((o) => o.id.toLowerCase() === search)
 
   const select = (id: string) => {
-    onChange?.(id === value ? '' : id)
-    setSearchValue('')
-    setOpen(false)
+    onChange(id, visionById.get(id))
+    onPick()
   }
 
-  const createCustomModel = (newModel: string) => {
-    const newValue = newModel.trim()
-    if (!newValue) return
-    addCustomModel(baseURL, newValue)
-    onChange?.(newValue)
-    setSearchValue('')
-    setOpen(false)
+  const createCustomModel = () => {
+    const id = searchValue.trim()
+    if (!id) return
+    addCustomModel(baseURL, id)
+    select(id)
   }
 
   const deleteCustomModel = (id: string) => {
     removeCustomModel(baseURL, id)
     if (value === id) {
-      onChange?.('')
+      onChange('')
     }
   }
 
-  // A search left over from last time would silently hide most of the list
-  const handleOpenChange = (next: boolean) => {
-    setOpen(next)
-    if (!next) setSearchValue('')
-  }
-
   return (
-    <Popover open={open} onOpenChange={handleOpenChange}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          disabled={disabled}
-          className={cn('w-60 justify-between overflow-hidden', className)}
-        >
-          <span className="truncate">{value || '选择模型...'}</span>
-          <ChevronsUpDown className="opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent className="w-auto min-w-60 max-w-[26rem] p-0">
-        {/* Filtering is done here so groups keep their order instead of cmdk's ranking */}
-        <Command shouldFilter={false}>
-          <CommandInput
-            placeholder="输入以搜索或创建..."
-            className="h-9"
-            value={searchValue}
-            onValueChange={setSearchValue}
-          />
-          <CommandList>
-            <CommandEmpty>未找到结果</CommandEmpty>
-            {groups.map((group) => {
-              const options = group.options.filter(matches)
-              if (options.length === 0) return null
-              return (
-                <CommandGroup key={group.heading} heading={group.heading}>
-                  {options.map((o) => (
-                    <div key={o.id} className="group flex">
-                      <CommandItem
-                        value={o.id}
-                        onSelect={() => select(o.id)}
-                        className="flex-1 overflow-hidden"
+    <Command shouldFilter={false} label="选择模型" className="min-h-0">
+      <CommandInput
+        placeholder="搜索模型，或输入完整模型 ID"
+        className="h-9"
+        value={searchValue}
+        onValueChange={setSearchValue}
+      />
+      <CommandList className="max-h-[min(18rem,48vh,var(--radix-popover-content-available-height))]">
+        <CommandEmpty>未找到结果</CommandEmpty>
+        {groups.map((group) => {
+          const options = group.options.filter(matches)
+          if (options.length === 0) return null
+          return (
+            <CommandGroup key={group.heading} heading={group.heading}>
+              {options.map((o) => (
+                <div key={o.id} className="group flex">
+                  <CommandItem
+                    value={o.id}
+                    disabled={requiresVision && visionById.get(o.id) === false}
+                    onSelect={() => select(o.id)}
+                    className="flex-1 overflow-hidden"
+                  >
+                    <span className="truncate">{o.id}</span>
+                    {(o.note || visionById.get(o.id) === false) && (
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {visionById.get(o.id) === false ? '仅文本' : o.note}
+                      </span>
+                    )}
+                    <Check
+                      className={cn('ml-auto', value === o.id ? 'opacity-100' : 'opacity-0')}
+                    />
+                  </CommandItem>
+                  {o.isCustom && manageCustom && (
+                    <div className="hidden group-hover:flex">
+                      <button
+                        type="button"
+                        aria-label={`删除自定义模型 ${o.id}`}
+                        className="text-gray-400 hover:text-red-500 cursor-pointer"
+                        onClick={() => deleteCustomModel(o.id)}
                       >
-                        <span className="truncate">{o.id}</span>
-                        {o.note && (
-                          <span className="shrink-0 text-xs text-muted-foreground">{o.note}</span>
-                        )}
-                        <Check
-                          className={cn('ml-auto', value === o.id ? 'opacity-100' : 'opacity-0')}
-                        />
-                      </CommandItem>
-                      {o.isCustom && (
-                        <div className="hidden group-hover:flex">
-                          <button
-                            className="text-gray-400 hover:text-red-500 cursor-pointer"
-                            onClick={() => deleteCustomModel(o.id)}
-                          >
-                            <X className="h-6 w-6" />
-                          </button>
-                        </div>
-                      )}
+                        <X className="h-6 w-6" />
+                      </button>
                     </div>
-                  ))}
-                </CommandGroup>
-              )
-            })}
-            {!search && (
-              <PlatformStatus state={platformModels} needsKey={!provider?.publicModelList} />
-            )}
-            {showCreate && (
-              <CommandGroup>
-                <CommandItem
-                  value={`create-${searchValue}`}
-                  onSelect={() => createCustomModel(searchValue)}
-                  className="!text-blue-600"
-                >
-                  <Plus className="mr-2 h-4 w-4" />
-                  创建 “{searchValue.trim()}”
-                </CommandItem>
-              </CommandGroup>
-            )}
-          </CommandList>
-        </Command>
-      </PopoverContent>
-    </Popover>
+                  )}
+                </div>
+              ))}
+            </CommandGroup>
+          )
+        })}
+        {!search && <PlatformStatus state={platformModels} needsKey={!provider?.publicModelList} />}
+        {showCreate && (
+          <CommandGroup>
+            <CommandItem
+              value={`create-${searchValue}`}
+              onSelect={createCustomModel}
+              className="!text-blue-600"
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              使用 “{searchValue.trim()}”
+            </CommandItem>
+          </CommandGroup>
+        )}
+      </CommandList>
+    </Command>
   )
 }
 

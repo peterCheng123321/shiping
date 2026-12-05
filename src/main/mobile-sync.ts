@@ -151,20 +151,27 @@ function buildState(): MobileState {
 let syncTimer: NodeJS.Timeout | null = null
 let lastSyncAt = 0
 
+function needsPublication(): boolean {
+  // The public relay keeps the latest answer for phones even after the host
+  // disconnects. A LAN viewer can read the live state directly on joining.
+  return status.lan.viewers > 0 || status.relay.state === 'on'
+}
+
 /** Something the phones show has changed; it goes out within SYNC_INTERVAL */
 export function markMobileDirty(): void {
   noteMode()
-  if (syncTimer || (!lan && !remote)) return
+  if (syncTimer || !needsPublication()) return
   syncTimer = setTimeout(flush, Math.max(0, lastSyncAt + SYNC_INTERVAL - Date.now()))
 }
 
 function flush() {
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = null
+  if (!needsPublication()) return
   lastSyncAt = Date.now()
   const data = buildState()
-  lan?.relay.publish(data)
-  remote?.send(data)
+  if (status.lan.viewers > 0) lan?.relay.publish(data)
+  if (status.relay.state === 'on') remote?.send(data)
 }
 
 // ---- Status, for the settings page ----
@@ -240,9 +247,11 @@ function startLan(key: string) {
   const relay = createRelay({
     files: VIEWER_FILES,
     viewerToken: deriveViewerToken(key),
+    readState: buildState,
     // 局域网 has no host socket: the app is the host, so it runs the command here
     onCommand: (action) => runCommand(action),
     onViewers: (count) => {
+      if (lan?.relay !== relay) return
       status.lan.viewers = count
       noteViewers()
     }
@@ -269,7 +278,6 @@ function startLan(key: string) {
   relay.server.listen(LAN_PORT, '0.0.0.0', () => {
     if (lan !== current) return
     status.lan.state = 'on'
-    flush()
   })
 }
 

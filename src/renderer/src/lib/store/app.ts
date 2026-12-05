@@ -1,8 +1,9 @@
-import { create } from 'zustand'
+import { create, type StoreApi } from 'zustand'
 import type { AvailableUpdate } from '../../../../shared/update'
 import type { AppMode } from '../../../../shared/api-profile'
 
 interface AppState {
+  mainWindowShown: boolean
   ignoreMouse: boolean
   /** 对话模式's page is on screen; the toolbar window shows that mode's buttons */
   inConversationPage: boolean
@@ -23,6 +24,7 @@ interface AppStore extends AppState {
 }
 
 const defaultState: AppState = {
+  mainWindowShown: false,
   ignoreMouse: false,
   inConversationPage: false,
   listening: null,
@@ -43,6 +45,7 @@ export const useAppStore = create<AppStore>()((set) => ({
   },
   syncAppState: (state) => {
     set({
+      mainWindowShown: state.mainWindowShown,
       ignoreMouse: state.ignoreMouse,
       inConversationPage: state.inConversationPage,
       listening: state.listening,
@@ -50,3 +53,15 @@ export const useAppStore = create<AppStore>()((set) => ({
     })
   }
 }))
+
+/** Keep mounted views at the last visible snapshot. Commands always read the live source. */
+export function createWindowView<T>(source: StoreApi<T>) {
+  const view = create<T>(() => source.getState())
+  source.subscribe((next) => {
+    if (useAppStore.getState().mainWindowShown) view.setState(next, true)
+  })
+  useAppStore.subscribe((next, previous) => {
+    if (next.mainWindowShown && !previous.mainWindowShown) view.setState(source.getState(), true)
+  })
+  return view
+}

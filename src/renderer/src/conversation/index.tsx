@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
+import { createWindowFrame } from '../lib/window-frame'
 import { toast } from 'sonner'
 import { useSettingsStore } from '@/lib/store/settings'
 import { useTranscriptionStore } from '@/lib/store/transcription'
@@ -31,25 +32,19 @@ export default function ConversationPage() {
         <HintPanel />
       </div>
       <ConversationStatusBar />
-      <PrerequisitesChecker />
+      <PrerequisitesChecker mode="conversation" />
     </div>
   )
 }
 
 function useConversationEvents() {
-  // Chunks come one IPC message each; writing them to the store once per frame
-  // keeps a fast model from re-rendering the hint's markdown per chunk
-  const pendingChunks = useRef(new Map<number, string>())
-  const frameHandle = useRef<number | null>(null)
-
   useEffect(() => {
     const store = useConversationStore.getState()
-    const flush = () => {
-      frameHandle.current = null
-      if (pendingChunks.current.size === 0) return
-      useConversationStore.getState().appendHintText(pendingChunks.current)
-      pendingChunks.current = new Map()
-    }
+    const pendingChunks = new Map<number, string>()
+    const frame = createWindowFrame(() => {
+      if (pendingChunks.size) store.appendHintText(pendingChunks)
+      pendingChunks.clear()
+    })
 
     // Main may have moved on while this page was away (the settings, say)
     window.api.getConversationSnapshot().then((snapshot) => {
@@ -66,30 +61,27 @@ function useConversationEvents() {
     window.api.onConversationUtteranceRemoved((id) => store.removeUtterance(id))
     window.api.onConversationHint((card) => {
       // Main's copy already holds every chunk sent before it
-      pendingChunks.current.delete(card.id)
+      pendingChunks.delete(card.id)
       store.upsertHint(card)
     })
     window.api.onConversationHintRemoved((id) => {
-      pendingChunks.current.delete(id)
+      pendingChunks.delete(id)
       store.removeHint(id)
     })
     window.api.onConversationHintChunk((id, chunk) => {
-      pendingChunks.current.set(id, (pendingChunks.current.get(id) ?? '') + chunk)
-      if (frameHandle.current === null) {
-        frameHandle.current = window.requestAnimationFrame(flush)
-      }
+      pendingChunks.set(id, (pendingChunks.get(id) ?? '') + chunk)
+      frame.request()
     })
-    window.api.onConversationCleared(() => {
-      pendingChunks.current.clear()
-      store.clear()
+    window.api.onConversationCleared((metricHistory) => {
+      frame.cancel()
+      pendingChunks.clear()
+      store.clear(metricHistory)
     })
     window.api.onConversationNotice((message) => toast(message, { duration: 2500 }))
     window.api.onToggleHintMode(toggleHintMode)
 
     return () => {
-      if (frameHandle.current !== null) window.cancelAnimationFrame(frameHandle.current)
-      frameHandle.current = null
-      pendingChunks.current.clear()
+      frame.dispose()
       window.api.removeConversationListeners()
     }
   }, [])

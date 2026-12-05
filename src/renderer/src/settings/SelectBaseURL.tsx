@@ -3,7 +3,9 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { ChevronsUpDown, Check, Plus, X } from 'lucide-react'
 import { useSettingsStore } from '@/lib/store/settings'
-import { PROVIDERS, findProvider } from '@/lib/providers'
+import { PROVIDERS, normalizeBaseURL } from '@/lib/providers'
+import { DEFAULT_API_BASE_URL } from '../../../shared/api-profile'
+import { modelsURL } from '../../../shared/proxy'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import {
   Command,
@@ -14,23 +16,29 @@ import {
   CommandList
 } from '@/components/ui/command'
 
-/** Preset endpoints; OpenAI needs no entry, it is what an empty URL means */
-const defaultBaseURLs = PROVIDERS.filter((p) => p.id !== 'openai').map((p) => ({
-  value: p.baseURL,
-  label: p.baseURL
-}))
+const defaultBaseURLs = PROVIDERS.map((p) => ({ value: p.baseURL, label: p.name }))
+
+function isCustomEndpoint(input: string): boolean {
+  try {
+    modelsURL(input)
+    return true
+  } catch {
+    return false
+  }
+}
 
 /**
  * API Base URL picker: same combobox behaviour as SelectModel — pick a preset,
- * or type a URL to create and remember your own. Clearing the selection falls
- * back to the OpenAI default the main process assumes for an empty value.
+ * or paste an OpenAI-compatible endpoint to remember it for next time.
  */
 export function SelectBaseURL({
+  id,
   value,
   onChange,
   disabled,
   className
 }: {
+  id?: string
   value?: string
   onChange?: (value: string) => void
   disabled?: boolean
@@ -75,9 +83,14 @@ export function SelectBaseURL({
     }
   }
 
-  const filtered = urls.filter((u) => u.label.toLowerCase().includes(searchValue.toLowerCase()))
+  const current = normalizeBaseURL(value || DEFAULT_API_BASE_URL)
+  const selected = urls.find((u) => normalizeBaseURL(u.value) === current)
+  const search = searchValue.trim().toLowerCase()
+  const filtered = urls.filter((u) => `${u.label} ${u.value}`.toLowerCase().includes(search))
   const showCreate =
-    searchValue && !filtered.some((u) => u.label.toLowerCase() === searchValue.toLowerCase())
+    !!search &&
+    !filtered.some((u) => normalizeBaseURL(u.value) === normalizeBaseURL(searchValue)) &&
+    isCustomEndpoint(searchValue)
 
   // A search left over from last time would silently hide most of the list
   const handleOpenChange = (next: boolean) => {
@@ -89,53 +102,62 @@ export function SelectBaseURL({
     <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
+          id={id}
+          type="button"
           variant="outline"
-          role="combobox"
+          aria-label="选择 API 平台"
           aria-expanded={open}
           disabled={disabled}
           className={cn('w-60 justify-between overflow-hidden', className)}
         >
-          <span className="truncate">
-            {value ? (urls.find((u) => u.value === value)?.label ?? value) : '选择 API 地址...'}
-          </span>
+          <span className="truncate">{selected?.label || current}</span>
           <ChevronsUpDown className="opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-auto min-w-60 max-w-[26rem] p-0">
-        <Command>
+      <PopoverContent collisionPadding={8} className="w-80 max-w-[calc(100vw-16px)] p-0">
+        <Command shouldFilter={false} label="API 平台">
           <CommandInput
-            placeholder="输入以搜索或创建..."
+            placeholder="搜索平台，或粘贴 API 地址"
             className="h-9"
             value={searchValue}
             onValueChange={setSearchValue}
           />
           <CommandList>
-            <CommandEmpty>未找到结果</CommandEmpty>
+            {!showCreate && (
+              <CommandEmpty>未找到平台。自定义地址须以 https:// 或 http:// 开头。</CommandEmpty>
+            )}
             <CommandGroup>
               {filtered.map((u) => (
                 <div key={u.value} className="group flex">
                   <CommandItem
                     value={u.value}
-                    onSelect={(current) => {
-                      onChange?.(current === value ? '' : current)
+                    onSelect={() => {
+                      onChange?.(u.value)
                       setSearchValue('')
                       setOpen(false)
                     }}
                     className="flex-1 overflow-hidden"
                   >
-                    <span className="truncate">{u.label}</span>
-                    {findProvider(u.value) && (
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {findProvider(u.value)!.name}
-                      </span>
-                    )}
+                    <span className="min-w-0">
+                      <span className="block truncate">{u.label}</span>
+                      {!u.isCustom && (
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {u.value}
+                        </span>
+                      )}
+                    </span>
                     <Check
-                      className={cn('ml-auto', value === u.value ? 'opacity-100' : 'opacity-0')}
+                      className={cn(
+                        'ml-auto',
+                        selected?.value === u.value ? 'opacity-100' : 'opacity-0'
+                      )}
                     />
                   </CommandItem>
                   {u.isCustom && (
                     <div className="hidden group-hover:flex">
                       <button
+                        type="button"
+                        aria-label={`删除地址 ${u.value}`}
                         className="text-gray-400 hover:text-red-500 cursor-pointer"
                         onClick={() => deleteCustomBaseURL(u.value)}
                       >
@@ -152,7 +174,7 @@ export function SelectBaseURL({
                   className="!text-blue-600"
                 >
                   <Plus className="mr-2 h-4 w-4" />
-                  创建 “{searchValue}”
+                  使用 {searchValue.trim()}
                 </CommandItem>
               )}
             </CommandGroup>

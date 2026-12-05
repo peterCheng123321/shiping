@@ -3,7 +3,7 @@ import { Info, TriangleAlert } from 'lucide-react'
 import { useSettingsStore } from '@/lib/store/settings'
 import { usePlatformModels } from '@/lib/platform-models'
 import { cjkSpacing, diagnoseModel, findProvider } from '@/lib/providers'
-import { SelectModel } from './SelectModel'
+import { ModelCatalogStatus, SelectModel } from './SelectModel'
 
 /** The Model setting: a picker that follows the API Base URL, plus a warning when they don't match */
 export function ModelField() {
@@ -31,8 +31,8 @@ export function ModelField() {
   return (
     <div>
       <div className="flex items-center justify-between">
-        <label className="text-sm font-medium">
-          Model
+        <label htmlFor="profile-model" className="text-sm font-medium">
+          模型
           <span className="ml-2 text-xs font-light">
             {provider
               ? cjkSpacing(`已按${provider.name}的写法列出，切换 API Base URL 时会自动换成对应写法`)
@@ -40,12 +40,14 @@ export function ModelField() {
           </span>
         </label>
         <SelectModel
+          id="profile-model"
           value={model}
           onChange={setModel}
           baseURL={apiBaseURL}
           platformModels={platformModels}
         />
       </div>
+      <ModelCatalogStatus catalog={platformModels} />
       {diagnosis ? (
         <p className="mt-1.5 flex items-start justify-end gap-1 text-right text-xs text-amber-800">
           <TriangleAlert className="mt-px h-3.5 w-3.5 shrink-0" />

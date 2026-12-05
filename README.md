@@ -71,11 +71,17 @@
 
 ## 快速开始
 
-1. **下载安装**：到 [Releases](https://github.com/ooboqoo/shiping/releases) 下载，Windows 用 `setup.exe`，macOS 用 `.dmg`（需要 macOS 13 及以上；目前只有 Apple 芯片版本，Intel 芯片请[从源码运行](#从源码运行)）。首次打开的注意事项见 [Wiki 教程](https://github.com/ooboqoo/shiping/wiki/%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD%E5%AE%89%E8%A3%85%E5%8C%85%E4%BD%BF%E7%94%A8)
+1. **下载安装**：到 [Releases](https://github.com/peterCheng123321/shiping/releases) 下载，Windows x64 用 `setup.exe`，macOS 用 `.dmg`（需要 macOS 13 及以上；目前只有 Apple 芯片版本，Intel 芯片请[从源码运行](#从源码运行)）。首次打开的注意事项见 [上游 Wiki 教程](https://github.com/ooboqoo/shiping/wiki/%E7%9B%B4%E6%8E%A5%E4%B8%8B%E8%BD%BD%E5%AE%89%E8%A3%85%E5%8C%85%E4%BD%BF%E7%94%A8)
 2. **配置 AI**：首次打开会提示填写 `API Base URL` 和 `API Key`。推荐 [DeepSeek](https://platform.deepseek.com/)，地址已经默认选好，填上 API Key 即可，两种模式都能用；其他兼容 OpenAI API 的平台也可以，如 [OpenRouter](https://openrouter.ai/)、OpenAI 官方（只填 `API Key`）、[硅基流动](https://cloud.siliconflow.cn/i/SG8C0772)。常用平台的填法见 Wiki 的[对照表](https://github.com/ooboqoo/shiping/wiki/AI%E6%A8%A1%E5%9E%8B%E9%85%8D%E7%BD%AE%E4%B8%8E%E8%B0%83%E7%94%A8%E5%A4%B1%E8%B4%A5#%E5%B8%B8%E7%94%A8%E5%B9%B3%E5%8F%B0%E7%9A%84%E5%A1%AB%E6%B3%95)
 3. **为两种模式选模型**：「设置 → AI 模型」可以保存多套配置，再到「截图模式」「对话模式」分别选用。截图模式需要**能识图的模型**，对话模式建议选打开「关闭思考」的**快模型**；难题想让模型多想一会儿，可以把「思考强度」调高
 
 AI 请求默认跟随系统代理（含 PAC），可以在「设置 → 网络代理」改成自定义代理（HTTP / HTTPS / SOCKS5）或直连。平台或网关要求额外请求头的（如 Azure 的 `api-key`），在配置的「高级 → 自定义请求头」里每行填一个 `名称: 值`。
+
+### Agent 测试
+
+在 macOS 的「设置 → 截图模式」打开「Agent 测试」，然后截取一张算法题图片开始新对话。这个方式使用本机已登录的 Codex CLI 和 Node.js 22 或更新版本。想指定测试数据时，框选截图后输入用例，例如 `nums=[5,5,1,0]，k=2`。
+
+Codex 会读图、写 JavaScript 解法，再在离线沙箱里实际运行样例和测试。结果会在同一窗口显示完整代码、思路、正确性、复杂度和每个用例的结果。追加截图和追问沿用当前对话的答题方式。
 
 ## 更多功能
 
@@ -114,7 +120,7 @@ AI 请求默认跟随系统代理（含 PAC），可以在「设置 → 网络�
 - [语音与对话模式](https://github.com/ooboqoo/shiping/wiki/%E8%AF%AD%E9%9F%B3%E4%B8%8E%E5%AF%B9%E8%AF%9D%E6%A8%A1%E5%BC%8F)：识别不到声音、转录后 AI 不回答、对话模式不出提示
 - **手机同步打不开**：电脑能打开、手机打不开，多半是防火墙没放行。Windows 到「Windows 安全中心 → 防火墙和网络保护 → 允许应用通过防火墙」给本应用勾上当前网络那一列（专用 / 公用分开算），macOS 到「系统设置 → 网络 → 防火墙 → 选项」允许传入连接；手机不要连访客网络，先关掉手机上的代理 / VPN。换了 Wi-Fi 需要重新扫码
 
-没找到答案再[提 Issue](https://github.com/ooboqoo/shiping/issues/new)，请附上软件版本、操作系统、所用平台和模型，以及报错原文（API Key 记得打码）。日常使用交流可以加 [Telegram 群](https://t.me/shipingexe)。
+没找到答案再[提 Issue](https://github.com/peterCheng123321/shiping/issues/new)，请附上软件版本、操作系统、所用平台和模型，以及报错原文（API Key 记得打码）。日常使用交流可以加 [Telegram 群](https://t.me/shipingexe)。
 
 ## 从源码运行
 

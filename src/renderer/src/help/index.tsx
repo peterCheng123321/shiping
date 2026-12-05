@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import ShortcutRenderer from '@/components/ShortcutRenderer'
 import { platformAlt } from '@/lib/utils/env'
 import { useSettingsStore } from '@/lib/store/settings'
+import { useShortcutsStore } from '@/lib/store/shortcuts'
 import { MODE_PATHS } from '@/lib/use-mode-page'
 import { HelpSection } from './components'
 import { Shortcuts } from './Shortcuts'
@@ -24,6 +25,7 @@ import { ScrollPanel } from '@/components/ScrollPanel'
 export default function HelpPage() {
   const [appVersion, setAppVersion] = useState('')
   const lastMode = useSettingsStore((state) => state.lastMode)
+  const captureKey = useShortcutsStore((state) => state.shortcuts.takeScreenshot.key)
   // Opened from the settings nav: back returns there, else to the mode page
   const from = (useLocation().state as { from?: string } | null)?.from
   const backTo = from?.startsWith('/settings') ? from : MODE_PATHS[lastMode]
@@ -92,17 +94,22 @@ export default function HelpPage() {
         {/* Quick Start */}
         <HelpSection Icon={Lightbulb} title="快速开始">
           <div className="border border-gray-400 rounded-lg p-4">
-            <h3 className="font-semibold mb-2">1. 截取屏幕截图</h3>
+            <h3 className="font-semibold mb-2">1. 截取屏幕</h3>
             <p className="text-sm text-gray-700">
-              当您需要分析某个问题时，按下快捷键{' '}
-              <ShortcutRenderer shortcut={`${platformAlt}+Enter`} className="text-xs mx-1" />
-              截取当前屏幕。截图会立即显示在应用中。
+              在截图模式首页点击「截取屏幕」
+              {captureKey && (
+                <>
+                  ，或按 <ShortcutRenderer shortcut={captureKey} className="text-xs mx-1" />
+                </>
+              )}
+              。只想截取其中一块时，点击「框选识别」并拖出区域。
             </p>
           </div>
           <div className="border border-gray-400 rounded-lg p-4">
-            <h3 className="font-semibold mb-2">2. 查看结果</h3>
+            <h3 className="font-semibold mb-2">2. 追问、补图或换题</h3>
             <p className="text-sm text-gray-700">
-              截图完成后，系统会根据当前选择的提示词场景自动分析内容，给出解题思路和答案。
+              答案出现后，在操作栏输入追问并按 Enter
+              发送。点「追加截图」给这道题补图，点「截图问新题」开始新对话。用「上移操作栏」或「下移操作栏」把输入框放到顺手的一边，识屏会记住位置。
             </p>
           </div>
           <div className="border border-gray-400 rounded-lg p-4">

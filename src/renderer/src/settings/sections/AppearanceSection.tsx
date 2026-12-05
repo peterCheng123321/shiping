@@ -91,7 +91,7 @@ export function AppearanceSection() {
             />
           </Field>
 
-          <Field label="隐藏快捷键提醒" note="开启后，主界面底部不再显示各操作的快捷键">
+          <Field label="隐藏快捷键提醒" note="隐藏截图首页和模式页底部的快捷键提示">
             <Switch
               className="scale-y-90"
               checked={hideShortcutHints}

@@ -52,6 +52,13 @@ ipcMain.handle('updateAppSettings', (_event, _settings) => {
       externalKnowledge: normalizeExternalKnowledge(_settings.externalKnowledge)
     }
   }
+  if ('screenshotAgentEnabled' in _settings) {
+    _settings = {
+      ..._settings,
+      screenshotAgentEnabled:
+        process.platform === 'darwin' && _settings.screenshotAgentEnabled === true
+    }
+  }
   const previous = { ...settings }
   Object.assign(settings, _settings)
   if (settings.stealthEnabled !== previous.stealthEnabled) {
@@ -205,6 +212,8 @@ export const settings = {
   captureRegion: null as CaptureRegion | null,
   /** 「框选后」: send the screenshot at once, or ask a question first; Shift + release does the other */
   snipMode: 'send' as 'send' | 'ask',
+  /** Use the local Codex CLI for new screenshot conversations. */
+  screenshotAgentEnabled: false,
   screenshotAutoSave: false,
   screenshotDir: '',
   /** Save the code block of a finished answer as a source file */

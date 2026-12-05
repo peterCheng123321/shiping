@@ -3,19 +3,19 @@ import { Mic, PanelLeftClose } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { ScrollPanel } from '@/components/ScrollPanel'
 import { useSettingsStore } from '@/lib/store/settings'
-import { useTranscriptionStore } from '@/lib/store/transcription'
-import { useConversationStore } from '@/lib/store/conversation'
+import { useTranscriptionView } from '@/lib/store/transcription'
+import { useConversationView } from '@/lib/store/conversation'
 
 /** How close to the bottom still counts as following the conversation */
 const STICK_THRESHOLD = 40
 
 /** The other side's sentences; the ones a hovered hint answers are highlighted */
 export function TranscriptPanel() {
-  const utterances = useConversationStore((state) => state.utterances)
-  const focused = useConversationStore((state) =>
+  const utterances = useConversationView((state) => state.utterances)
+  const focused = useConversationView((state) =>
     state.hints.find((h) => h.id === state.focusedHintId)
   )
-  const isTranscribing = useTranscriptionStore((state) => state.isTranscribing)
+  const isTranscribing = useTranscriptionView((state) => state.isTranscribing)
   const updateSetting = useSettingsStore((state) => state.updateSetting)
   const scrollRef = useRef<HTMLDivElement>(null)
   // Follow new sentences, unless the user scrolled up to reread something

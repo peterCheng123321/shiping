@@ -4,6 +4,8 @@ import { getHintStream, getMemoStream, getPrewarmStream } from './ai'
 import { settings, getModeProfile, onSettingsChanged } from './settings'
 import { saveConversation, saveConversationSync } from './save-conversation'
 import { consumeStream, extractErrorMessage } from './stream'
+import { RoundMeter } from './round-meter'
+import { archiveSession, type MeasuredSession } from '../shared/round-metrics'
 import {
   isTranscriptionRunning,
   onConversationSentence,
@@ -119,6 +121,7 @@ const SAVE_DELAY = 1500
 
 let utterances: Utterance[] = []
 let hints: HintCard[] = []
+let metricHistory: MeasuredSession[] = []
 let nextUtteranceId = 1
 let nextHintId = 1
 /** The last utterance some hint has covered; later ones are still unanswered */
@@ -144,7 +147,7 @@ let keepWarmTimer: NodeJS.Timeout | null = null
 
 interface HintStream {
   controller: AbortController
-  startedAt: number
+  meter: RoundMeter
 }
 
 /** Streams in flight, by card id: a new question may arrive while an earlier hint is still being written */
@@ -358,6 +361,7 @@ function onSentenceGrowing(utterance: Utterance) {
     card.text = ''
     card.reasoning = ''
     card.latencyMs = undefined
+    card.metrics = undefined
     if (!hiddenCards.has(card.id)) publishHint(card)
   }
 }
@@ -659,7 +663,8 @@ async function startHint(
     text: '',
     reasoning: '',
     error: undefined,
-    latencyMs: undefined
+    latencyMs: undefined,
+    metrics: undefined
   } satisfies Partial<HintCard>)
   hintedUpTo = Math.max(hintedUpTo, toId)
   if (!hiddenCards.has(card.id)) publishHint(card)
@@ -674,36 +679,44 @@ async function startHint(
 
   const generation = (generations.get(card.id) ?? 0) + 1
   generations.set(card.id, generation)
-  const stream: HintStream = { controller: new AbortController(), startedAt: Date.now() }
+  const stream: HintStream = { controller: new AbortController(), meter: new RoundMeter() }
   streams.set(card.id, stream)
-  lastRequestAt = stream.startedAt
+  lastRequestAt = Date.now()
   const messages = buildMessages(fromId, toId, previous, early)
   const query = hintQuery(fromId, toId)
   const outcome = await consumeStream(
     (signal) => getHintStream(messages, signal, query),
     stream.controller,
     (chunk) => {
+      const milestone = stream.meter.observe(chunk)
+      if (milestone) card.metrics = stream.meter.snapshot('streaming')
       if (chunk.kind === 'reasoning') {
         // Kept on the card and shipped with its next publish; reasoning is not
         // streamed per-chunk the way the hint text is
         card.reasoning += chunk.delta
+        if (milestone && !hiddenCards.has(card.id)) publishHint(card)
         return
       }
-      card.latencyMs ??= Date.now() - stream.startedAt
+      card.latencyMs = card.metrics?.firstAnswerMs
       card.text += chunk.delta
       if (hiddenCards.has(card.id)) {
         if (!maybeNoReply(card.text)) revealCard(card)
         return
       }
-      send('conversation-hint-chunk', card.id, chunk.delta)
+      if (milestone) publishHint(card)
+      else send('conversation-hint-chunk', card.id, chunk.delta)
+    },
+    (usage) => {
+      stream.meter.usage = usage
     }
   )
   // A newer request took the card over, or the conversation was cleared
-  if (generations.get(card.id) !== generation) return
+  if (generations.get(card.id) !== generation || streams.get(card.id) !== stream) return
   streams.delete(card.id)
   // Stopped by the user or withdrawn because the other side kept talking:
   // whoever aborted it has already updated the card
   if (outcome.status === 'aborted') return
+  card.metrics = stream.meter.snapshot(outcome.status === 'failed' ? 'error' : 'complete')
   if (outcome.status === 'failed') {
     console.error('Error streaming hint:', outcome.error)
     card.status = 'error'
@@ -776,7 +789,10 @@ export function stopHints(): boolean {
   let stopped = false
   for (const card of [...hints]) {
     if (card.status === 'streaming' || card.status === 'waiting') {
-      if (card.status === 'streaming') stopStream(card.id)
+      if (card.status === 'streaming') {
+        card.metrics = streams.get(card.id)?.meter.snapshot('stopped')
+        stopStream(card.id)
+      }
       if (hiddenCards.has(card.id)) {
         dropCard(card)
       } else {
@@ -790,6 +806,10 @@ export function stopHints(): boolean {
 }
 
 export function clearConversation(): void {
+  metricHistory = archiveSession(
+    metricHistory,
+    visibleHints().map((card) => streams.get(card.id)?.meter.snapshot('stopped') ?? card.metrics)
+  )
   for (const id of [...streams.keys()]) stopStream(id)
   cancelEarlyHint()
   earlyStarts.clear()
@@ -803,11 +823,12 @@ export function clearConversation(): void {
   nextHintId = 1
   hintedUpTo = 0
   startedAt = 0
-  send('conversation-cleared')
+  send('conversation-cleared', metricHistory)
 }
 
 function getSnapshot(): ConversationSnapshot {
   return {
+    metricHistory,
     utterances: utterances.map((u) => ({ ...u })),
     hints: visibleHints().map((card) => ({ ...card })),
     listening: isTranscriptionRunning('conversation')

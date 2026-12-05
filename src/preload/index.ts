@@ -8,6 +8,8 @@ import type { DisplayOption } from '../main/take-screenshot'
 import type { RegionPickerData } from '../main/region-picker'
 import type { Shortcut } from '../main/shortcuts'
 import type { CaptureRegion, RegionRect } from '../shared/capture-region'
+import type { CaptureFeedback, RoundQuestion, ScreenshotQuestion } from '../shared/screenshot'
+import type { RoundMetrics, MeasuredSession } from '../shared/round-metrics'
 import type { TranscriptionOptions } from '../main/transcription'
 import type { AudioSource, ConversationSnapshot, HintCard, Utterance } from '../shared/conversation'
 import type { KnowledgeDoc, KnowledgeImportResult, KnowledgePatch } from '../shared/knowledge'
@@ -23,7 +25,7 @@ import type {
 
 /** A 框选 screenshot waiting for the user's question; `append`: it joins the current conversation */
 export interface SnipQuestion {
-  /** base64 PNG */
+  /** Full-resolution image data URL, with the MIME type used in the request. */
   image: string
   append: boolean
 }
@@ -234,19 +236,14 @@ const api = {
   onSolutionDuration: (callback: (ms: number) => void) => {
     ipcRenderer.on('solution-duration', (_event, ms: number) => callback(ms))
   },
+  onSolutionMetrics: (callback: (metrics: RoundMetrics) => void) => {
+    ipcRenderer.on('solution-metrics', (_event, metrics) => callback(metrics))
+  },
+  removeSolutionMetricsListener: () => {
+    ipcRenderer.removeAllListeners('solution-metrics')
+  },
   removeSolutionDurationListener: () => {
     ipcRenderer.removeAllListeners('solution-duration')
-  },
-
-  // Listen for screenshot events
-  onScreenshotTaken: (callback: (screenshotData: string) => void) => {
-    ipcRenderer.on('screenshot-taken', (_event, screenshotData) => {
-      callback(screenshotData)
-    })
-  },
-  // Remove screenshot listener
-  removeScreenshotListener: () => {
-    ipcRenderer.removeAllListeners('screenshot-taken')
   },
 
   // Listen for solution chunks
@@ -272,8 +269,8 @@ const api = {
 
   // A later request (appended screenshot, follow-up) starts a new reasoning
   // round, shown in its own block above its own answer
-  onReasoningRoundStart: (callback: () => void) => {
-    ipcRenderer.on('reasoning-round-start', callback)
+  onReasoningRoundStart: (callback: (divider: boolean, prompt?: RoundQuestion) => void) => {
+    ipcRenderer.on('reasoning-round-start', (_event, divider, prompt) => callback(divider, prompt))
   },
   removeReasoningRoundStartListener: () => {
     ipcRenderer.removeAllListeners('reasoning-round-start')
@@ -283,7 +280,10 @@ const api = {
   stopSolutionStream: () => ipcRenderer.invoke('stopSolutionStream'),
 
   // Send follow-up question
-  sendFollowUpQuestion: (question: string) => ipcRenderer.invoke('sendFollowUpQuestion', question),
+  sendFollowUpQuestion: (question: string): Promise<{ success: boolean; error?: string }> =>
+    ipcRenderer.invoke('sendFollowUpQuestion', question),
+  retryFollowUp: (id: number): Promise<{ success: boolean }> =>
+    ipcRenderer.invoke('retryFollowUp', id),
 
   // Listen for solution completion
   onSolutionComplete: (callback: () => void) => {
@@ -300,9 +300,9 @@ const api = {
     ipcRenderer.removeAllListeners('solution-stopped')
   },
 
-  onSolutionError: (callback: (message: string) => void) => {
-    ipcRenderer.on('solution-error', (_event, message) => {
-      callback(message)
+  onSolutionError: (callback: (message: string, followUpId?: number) => void) => {
+    ipcRenderer.on('solution-error', (_event, message, followUpId) => {
+      callback(message, followUpId)
     })
   },
   removeSolutionErrorListener: () => {
@@ -359,14 +359,20 @@ const api = {
   },
 
   // Solution clear event (new session)
-  onSolutionClear: (callback: () => void) => {
-    ipcRenderer.on('solution-clear', callback)
+  onSolutionClear: (callback: (prompt?: ScreenshotQuestion) => void) => {
+    ipcRenderer.on('solution-clear', (_event, prompt) => callback(prompt))
   },
   removeSolutionClearListener: () => {
     ipcRenderer.removeAllListeners('solution-clear')
   },
 
   // Connected screens, for picking which one to capture
+  onCaptureFeedback: (callback: (feedback: CaptureFeedback | null) => void) => {
+    ipcRenderer.on('capture-feedback', (_event, feedback) => callback(feedback))
+  },
+  removeCaptureFeedbackListener: () => ipcRenderer.removeAllListeners('capture-feedback'),
+  openScreenRecordingSettings: (): Promise<boolean> =>
+    ipcRenderer.invoke('openScreenRecordingSettings'),
   getDisplays: () => ipcRenderer.invoke('getDisplays') as Promise<DisplayOption[]>,
   // Cover every screen and let the user drag out the capture region; null if cancelled
   pickCaptureRegion: () => ipcRenderer.invoke('pickCaptureRegion') as Promise<CaptureRegion | null>,
@@ -420,8 +426,8 @@ const api = {
       callback(id, chunk)
     )
   },
-  onConversationCleared: (callback: () => void) => {
-    ipcRenderer.on('conversation-cleared', () => callback())
+  onConversationCleared: (callback: (metricHistory?: MeasuredSession[]) => void) => {
+    ipcRenderer.on('conversation-cleared', (_event, metricHistory) => callback(metricHistory))
   },
   onConversationNotice: (callback: (message: string) => void) => {
     ipcRenderer.on('conversation-notice', (_event, message: string) => callback(message))

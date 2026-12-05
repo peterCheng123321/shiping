@@ -120,7 +120,7 @@ function extractCodeBlocks(markdown: string): CodeBlock[] {
     if (fenceMarker === null) {
       const opener = line.match(/^[ \t]*(`{3,}|~{3,})[ \t]*([A-Za-z0-9+#._-]*)[ \t]*$/)
       if (opener) {
-        fenceMarker = opener[1][0]
+        fenceMarker = opener[1]
         language = opener[2].toLowerCase()
         body = []
       }

@@ -4,13 +4,16 @@
  * IPC events.
  */
 
+import type { TokenUsage } from '../shared/round-metrics'
+
 /**
  * One slice of a model's reply. Thinking models reason before they answer;
  * `reasoning` deltas carry that reasoning so the renderer can show it while
  * it forms. `text` is the answer itself and the only part kept in the
  * conversation history.
  */
-export type StreamChunk = { kind: 'reasoning'; delta: string } | { kind: 'text'; delta: string }
+export type StreamDelta = { kind: 'reasoning'; delta: string } | { kind: 'text'; delta: string }
+export type StreamChunk = StreamDelta | { kind: 'usage'; usage: TokenUsage }
 
 export type StreamOutcome =
   /** Ran to the end on its own */
@@ -27,7 +30,8 @@ export type StreamOutcome =
 export async function consumeStream(
   createStream: (signal: AbortSignal) => AsyncIterable<StreamChunk>,
   controller: AbortController,
-  onChunk: (chunk: StreamChunk) => void
+  onChunk: (chunk: StreamDelta) => void,
+  onUsage?: (usage: TokenUsage) => void
 ): Promise<StreamOutcome> {
   const { signal } = controller
   let text = ''
@@ -35,6 +39,10 @@ export async function consumeStream(
   try {
     for await (const chunk of createStream(signal)) {
       if (signal.aborted) break
+      if (chunk.kind === 'usage') {
+        onUsage?.(chunk.usage)
+        continue
+      }
       if (chunk.kind === 'reasoning') reasoning += chunk.delta
       else text += chunk.delta
       onChunk(chunk)

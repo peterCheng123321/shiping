@@ -17,7 +17,6 @@ import {
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useSettingsStore } from '@/lib/store/settings'
-import { useAppStore } from '@/lib/store/app'
 import { MODE_PATHS } from '@/lib/use-mode-page'
 import { AiModelsSection } from './sections/AiModelsSection'
 import { VoiceSection } from './sections/VoiceSection'
@@ -75,7 +74,6 @@ export default function SettingsPage() {
   const tab: Tab = requested && TABS.includes(requested) ? requested : 'ai'
   const lastMode = useSettingsStore((state) => state.lastMode)
   const setActiveProfile = useSettingsStore((state) => state.setActiveProfile)
-  const syncAppState = useAppStore((state) => state.syncAppState)
   const contentRef = useRef<HTMLDivElement>(null)
 
   const openTab = (next: Tab) => setSearchParams({ tab: next }, { replace: true })
@@ -88,13 +86,6 @@ export default function SettingsPage() {
   useEffect(() => {
     contentRef.current?.scrollTo({ top: 0 })
   }, [tab])
-
-  useEffect(() => {
-    window.api.onSyncAppState((state) => syncAppState(state))
-    return () => {
-      window.api.removeSyncAppStateListener()
-    }
-  }, [syncAppState])
 
   useEffect(() => {
     return () => {

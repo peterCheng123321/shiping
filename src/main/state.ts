@@ -30,6 +30,8 @@ ipcMain.handle('updateAppState', (_event, next: Partial<AppState>) => {
 ipcMain.handle('getAppState', () => state)
 
 export const state = {
+  /** The main window is on screen, including when another window has focus. */
+  mainWindowShown: false,
   /** 截图模式's page is on screen */
   inCoderPage: false,
   /** 对话模式's page is on screen */

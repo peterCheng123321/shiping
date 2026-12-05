@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useAppStore } from './store/app'
 import { useSolutionStore } from './store/solution'
 
 /**
@@ -12,18 +13,23 @@ import { useSolutionStore } from './store/solution'
  * longest waiting — so a number taken from it would understate the real time.
  */
 export function useElapsed(): number | null {
+  const shown = useAppStore((state) => state.mainWindowShown)
   const isLoading = useSolutionStore((state) => state.isLoading)
   const durationMs = useSolutionStore((state) => state.durationMs)
   const [tickingMs, setTickingMs] = useState(0)
   const startedAt = useStartedAt(isLoading)
 
   useEffect(() => {
-    if (startedAt === null) return
-
-    setTickingMs(Date.now() - startedAt)
-    const timer = setInterval(() => setTickingMs(Date.now() - startedAt), 250)
-    return () => clearInterval(timer)
-  }, [startedAt])
+    if (!shown || startedAt === null) return
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      const elapsed = Math.max(0, Date.now() - startedAt)
+      setTickingMs(elapsed)
+      timer = setTimeout(tick, 1000 - (elapsed % 1000))
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [shown, startedAt])
 
   // While running, show the local count; once finished, the measured total
   if (isLoading && startedAt !== null) return tickingMs

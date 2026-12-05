@@ -88,11 +88,11 @@ export function ApiProfiles({ children }: { children: ReactNode }) {
       </div>
 
       <div className="mt-3 space-y-4 rounded-md border border-gray-400/60 bg-white/25 p-4">
+        {children}
+
         <ProfileNameField />
 
         <ProfileUsageField />
-
-        {children}
 
         {apiProfiles.length > 1 && (
           <div className="flex justify-end">

@@ -27,6 +27,11 @@ function setup(t, initialSettings = {}) {
   let onPageChange = noop
   let onViewersChanged = noop
   let screenshotCounter = 0
+  let capture = async () => {
+    const id = ++screenshotCounter
+    return { upload: { data: `img-${id}`, mediaType: 'image/png' }, thumbnail: `thumb-${id}` }
+  }
+  const mobileSources = new Map()
   const miniBarSender = { id: 'mini-bar' }
 
   const settings = {
@@ -43,18 +48,20 @@ function setup(t, initialSettings = {}) {
   }
   let solutionStreamFactory = unconfiguredStream
   let followUpStreamFactory = unconfiguredStream
-  let generalStreamFactory = unconfiguredStream
 
   const window = {
     visible: true,
     isDestroyed: () => false,
+    isMinimized: () => false,
     isVisible() {
       return this.visible
     },
     isFocused: () => false,
     getPosition: () => [100, 100],
     setPosition: noop,
+    getOpacity: () => 1,
     setOpacity: noop,
+    setContentProtection: noop,
     setIgnoreMouseEvents: noop,
     setAlwaysOnTop: noop,
     moveTop: noop,
@@ -103,7 +110,6 @@ function setup(t, initialSettings = {}) {
         writeText: (text) => clipboardImpl(text)
       }
     },
-    './window-privacy': { applyContentProtection: noop },
     './toolbar-window': {
       showToolbar: noop,
       hideToolbar: noop,
@@ -126,7 +132,8 @@ function setup(t, initialSettings = {}) {
       updateMiniBarState: noop
     },
     './take-screenshot': {
-      takeScreenshot: async () => `img-${++screenshotCounter}`
+      takeScreenshot: (signal) => capture(signal),
+      describeScreenCaptureError: (err) => ({ message: err.message, permissionSettings: false })
     },
     './region-picker': { pickCaptureRegion: async () => null },
     './save-screenshot': { saveScreenshotToDisk: noop },
@@ -134,8 +141,7 @@ function setup(t, initialSettings = {}) {
       getSolutionStream: (messages, signal, query) =>
         solutionStreamFactory(messages, signal, query),
       getFollowUpStream: (messages, question, signal) =>
-        followUpStreamFactory(messages, question, signal),
-      getGeneralStream: (messages, signal, query) => generalStreamFactory(messages, signal, query)
+        followUpStreamFactory(messages, question, signal)
     },
     './conversation': { requestHint: () => true, stopHints: () => false, clearConversation: noop },
     './state': {
@@ -147,7 +153,7 @@ function setup(t, initialSettings = {}) {
     },
     './settings': {
       settings,
-      getModeProfile: () => ({ apiKey: 'test-key' }),
+      getModeProfile: () => ({ apiKey: settings.apiKey ?? 'test-key' }),
       onSettingsChanged: noop
     },
     './transcription': {
@@ -165,7 +171,7 @@ function setup(t, initialSettings = {}) {
       markMobileDirty: noop,
       pageMobile: noop,
       onMobileCommand: noop,
-      registerMobileSource: noop
+      registerMobileSource: (mode, get) => mobileSources.set(mode, get)
     }
   })
 
@@ -223,6 +229,10 @@ function setup(t, initialSettings = {}) {
     settings,
     clipboardWrites,
     mockNow,
+    setCapture: (fn) => {
+      capture = fn
+    },
+    mobileAnswer: () => mobileSources.get('screenshot')(),
     setClipboardImpl: (fn) => {
       clipboardImpl = fn
     },
@@ -231,9 +241,6 @@ function setup(t, initialSettings = {}) {
     },
     setFollowUpStream: (fn) => {
       followUpStreamFactory = fn
-    },
-    setGeneralStream: (fn) => {
-      generalStreamFactory = fn
     },
     setViewers: (watching) => {
       viewers = watching
@@ -292,6 +299,156 @@ test('copyAnswer scope is live only on screenshot page when visible/miniBar/mobi
   f.record(false)
   f.state.inSettingsPage = false
   assert.equal(!!f.api.registeredShortcut('copyAnswer'), true)
+})
+
+test('append keeps the original images for every turn and sends only five thumbnails to the page', async (t) => {
+  const f = setup(t)
+  let history
+  f.setSolutionStream(async function* (messages) {
+    history = structuredClone(messages)
+    yield { kind: 'text', delta: '回答' }
+  })
+  for (let i = 1; i <= 6; i++) {
+    const key = i === 1 ? 'CommandOrControl+Enter' : 'CommandOrControl+Shift+Enter'
+    await f.triggerAndWait(key, 'solution-complete')
+    const turns = history.filter((message) => message.role === 'user')
+    assert.deepEqual(
+      turns.map((message) => message.content.find((part) => part.type === 'image').image),
+      Array.from({ length: i }, (_, index) => `img-${index + 1}`)
+    )
+    if (i > 1) assert.match(turns.at(-1).content[0].text, /结合之前所有截图/)
+  }
+  const galleries = f.sent.filter(([channel]) => channel === 'screenshots-updated')
+  assert.equal(galleries.length, 6)
+  assert.deepEqual(galleries.at(-1).slice(1), [
+    ['thumb-2', 'thumb-3', 'thumb-4', 'thumb-5', 'thumb-6'],
+    6
+  ])
+  assert.equal(f.countSent('screenshot-taken'), 0)
+  assert.deepEqual(
+    f.sent.filter(([channel]) => channel === 'reasoning-round-start').map(([, divider]) => divider),
+    [true, false, false, false, false]
+  )
+})
+
+test('capture failure preserves the conversation and a cancelled or superseded capture cannot replace it', async (t) => {
+  const f = setup(t)
+  const act = (action) => f.handlers.get('triggerAction')({ sender: null }, action)
+  f.setSolutionStream(async function* () {
+    yield { kind: 'text', delta: 'first' }
+  })
+  await f.triggerAndWait('CommandOrControl+Enter', 'solution-complete')
+  const pending = deferred()
+  let pendingSignal
+  f.setCapture((signal) => {
+    pendingSignal = signal
+    return pending.promise
+  })
+  act('appendScreenshot')
+  assert.deepEqual(f.sent.at(-1), ['capture-feedback', { kind: 'capturing' }])
+  assert.equal(f.handlers.get('stopSolutionStream')(), true)
+  assert.equal(pendingSignal.aborted, true)
+  pending.reject(new Error('late failure'))
+  await new Promise(setImmediate)
+  assert.equal(f.mobileAnswer().status, 'stopped')
+  assert.equal(f.mobileAnswer().screenshots, 1)
+
+  const older = deferred()
+  let olderSignal
+  f.setCapture((signal) => {
+    olderSignal = signal
+    return older.promise
+  })
+  act('takeScreenshot')
+  f.setCapture(async () => {
+    throw new Error('no display')
+  })
+  act('appendScreenshot')
+  assert.equal(olderSignal.aborted, true)
+  await new Promise(setImmediate)
+  older.resolve({ upload: { data: 'stale', mediaType: 'image/png' }, thumbnail: 'stale' })
+  await new Promise(setImmediate)
+  const failures = f.sent.filter(
+    ([ch, payload]) => ch === 'capture-feedback' && payload?.kind === 'failed'
+  )
+  assert.deepEqual(failures, [
+    [
+      'capture-feedback',
+      {
+        kind: 'failed',
+        message: 'no display',
+        permissionSettings: false,
+        action: 'appendScreenshot'
+      }
+    ]
+  ])
+  assert.equal(f.mobileAnswer().text, 'first')
+  assert.equal(f.countSent('solution-clear'), 1)
+  f.setCapture(async () => ({
+    upload: { data: 'second', mediaType: 'image/png' },
+    thumbnail: 'second'
+  }))
+  act(failures[0][1].action)
+  await f.waitForSent('solution-complete', 1)
+  assert.equal(f.mobileAnswer().screenshots, 2)
+})
+
+test('failed follow-ups retry once in their own round with the current key and no duplicate history', async (t) => {
+  const f = setup(t)
+  f.setSolutionStream(async function* () {
+    yield { kind: 'text', delta: 'first' }
+  })
+  await f.triggerAndWait('CommandOrControl+Enter', 'solution-complete')
+  const send = (q) => f.handlers.get('sendFollowUpQuestion')(null, q)
+  const retry = (id) => f.handlers.get('retryFollowUp')(null, id)
+  const question = '对象按哪个字段去重？'
+  f.setFollowUpStream(async function* () {
+    yield { kind: 'text', delta: 'partial' }
+    throw new Error('offline')
+  })
+  assert.equal((await send(question)).success, false)
+  const round = f.sent.find(([channel]) => channel === 'reasoning-round-start')[2]
+  assert.equal(round.question, question)
+  assert.equal(f.sent.find(([ch]) => ch === 'solution-error')[2], round.id)
+  assert.match(f.mobileAnswer().text, /partial$/)
+
+  f.settings.apiKey = ''
+  assert.equal((await send(question)).success, false)
+  assert.match(f.mobileAnswer().error, /API Key/)
+  assert.doesNotMatch(f.mobileAnswer().text, /partial/)
+  f.settings.apiKey = 'corrected'
+  const gate = deferred()
+  let calls = 0
+  let history
+  f.setFollowUpStream(async function* (messages, q) {
+    calls++
+    assert.equal(q, question)
+    history = messages
+    assert.equal(messages.length, 2)
+    await gate.promise
+    yield { kind: 'text', delta: 'recovered' }
+  })
+  const accepted = retry(round.id)
+  assert.equal((await retry(round.id)).success, false)
+  gate.resolve()
+  assert.equal((await accepted).success, true)
+  assert.equal(calls, 1)
+  assert.equal(history.length, 4)
+  assert.equal(history[2].content[0].text, question)
+  assert.equal(f.mobileAnswer().text, 'first\n\n---\n\nrecovered')
+  assert.equal((await retry(round.id)).success, false)
+  assert.ok(
+    f.sent
+      .filter(([ch]) => ch === 'reasoning-round-start')
+      .every((event) => event[2].id === round.id)
+  )
+
+  f.settings.apiKey = ''
+  await send('不能带进新对话')
+  const staleId = f.sent.filter(([ch]) => ch === 'reasoning-round-start').at(-1)[2].id
+  f.settings.apiKey = 'corrected'
+  await f.triggerAndWait('CommandOrControl+Enter', 'solution-complete')
+  assert.equal((await retry(staleId)).success, false)
 })
 
 test('copyAnswer is not repeatable within 600ms and handles empty/error states', async (t) => {
@@ -358,6 +515,17 @@ test('copyAnswer copies streaming, reasoning-excluded, stopped, and completed an
   assert.deepEqual(f.lastCopiedEvent(), { ok: true, kind: 'answer' })
 })
 
+test('copyAnswer preserves shorter backtick lines inside the tested source fence', async (t) => {
+  const f = setup(t, { clipboardContent: 'code' })
+  const source = ['function solve() {', '  /*', '```', '  */', '  return 1', '}'].join('\n')
+  f.setSolutionStream(async function* () {
+    yield { kind: 'text', delta: '````javascript\n' + source + '\n````' }
+  })
+  await f.triggerAndWait('CommandOrControl+Enter', 'solution-complete')
+  await f.pressCopy()
+  assert.equal(f.clipboardWrites.at(-1), source)
+})
+
 test('copyAnswer supports completed fallback, round-2 isolation, round-1 fallback before text, and reset on new screenshot', async (t) => {
   const f = setup(t, { clipboardContent: 'code' })
 
@@ -402,7 +570,7 @@ test('copyAnswer supports completed fallback, round-2 isolation, round-1 fallbac
   assert.deepEqual(f.lastCopiedEvent(), { ok: true, kind: 'answer' })
 
   // Round 3 appendScreenshot: errors before emitting any text -> falls back to Round 2
-  f.setGeneralStream(async function* () {
+  f.setSolutionStream(async function* () {
     yield { kind: 'reasoning', delta: 'still thinking' }
     throw new Error('network down')
   })
@@ -411,7 +579,7 @@ test('copyAnswer supports completed fallback, round-2 isolation, round-1 fallbac
   assert.equal(f.clipboardWrites.at(-1), 'Round 2:\n```ts\nconst x = 2\n```')
 
   // Round 4 appendScreenshot: errors after emitting partial text -> copies Round 4 partial text
-  f.setGeneralStream(async function* () {
+  f.setSolutionStream(async function* () {
     yield { kind: 'text', delta: 'Partial round 4' }
     throw new Error('stream dropped')
   })

@@ -15,6 +15,8 @@ export interface RelayOptions {
   maxViewers?: number
   /** Called whenever a viewer comes or goes */
   onViewers?: (count: number) => void
+  /** Read the in-process host on join, including changes made with no viewers. */
+  readState?: () => unknown
   /**
    * Runs a viewer's command in-process, for 局域网 where the app is the host.
    * The public relay instead forwards the command to its `/host` socket.

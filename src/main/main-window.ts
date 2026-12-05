@@ -3,7 +3,7 @@ import { shell, BrowserWindow } from 'electron'
 import { is } from '@electron-toolkit/utils'
 import { attachToolbar } from './toolbar-window'
 import { applyContentProtection, registerStealthWindow } from './window-privacy'
-import { isMainWindowShown, syncShortcuts, watchMainWindowFocus } from './shortcuts'
+import { isMainWindowShown, syncShortcuts, watchMainWindow } from './shortcuts'
 import { attachMiniBar } from './mini-bar-window'
 
 export function createWindow(): void {
@@ -50,7 +50,7 @@ export function createWindow(): void {
   mainWindow.setMenuBarVisibility(false)
 
   registerStealthWindow(mainWindow, '识屏 Shiping', true)
-  watchMainWindowFocus(mainWindow)
+  watchMainWindow(mainWindow)
 
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()

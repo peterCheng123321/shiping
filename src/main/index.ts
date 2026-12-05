@@ -28,7 +28,7 @@ process.on('uncaughtException', (error) => {
   console.error(error)
 })
 import { electronApp, optimizer } from '@electron-toolkit/utils'
-import { revealMainWindow } from './shortcuts'
+import { cancelScreenshotWork, revealMainWindow } from './shortcuts'
 import './transcription'
 import './conversation'
 import './knowledge'
@@ -50,6 +50,8 @@ const hasSingleInstanceLock = ensureSingleInstance(() => {
 })
 
 if (hasSingleInstanceLock) {
+  app.on('before-quit', cancelScreenshotWork)
+
   // This method will be called when Electron has finished
   // initialization and is ready to create browser windows.
   // Some APIs can only be used after this event occurs.

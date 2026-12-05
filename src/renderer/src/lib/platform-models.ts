@@ -22,7 +22,7 @@ const FETCH_DELAY_MS = 600
  */
 export function usePlatformModels(baseURL: string, apiKey: string, headers: string) {
   const networkProxy = useSettingsStore((state) => state.networkProxy)
-  const [state, setState] = useState<PlatformModelsState>({ status: 'idle' })
+  const [snapshot, setSnapshot] = useState<{ key: string; state: PlatformModelsState } | null>(null)
   const [attempt, setAttempt] = useState(0)
 
   const url = normalizeBaseURL(baseURL)
@@ -34,12 +34,8 @@ export function usePlatformModels(baseURL: string, apiKey: string, headers: stri
   const visionCatalog = provider?.visionCatalog
 
   useEffect(() => {
-    if (!canFetch) {
-      setState({ status: 'idle' })
-      return
-    }
+    if (!canFetch) return
     let cancelled = false
-    setState({ status: 'loading' })
     const run = () => {
       let request = cache.get(cacheKey)
       if (!request) {
@@ -49,13 +45,15 @@ export function usePlatformModels(baseURL: string, apiKey: string, headers: stri
         cache.set(cacheKey, request)
       }
       request.then((result) => {
-        if ('error' in result) cache.delete(cacheKey)
+        if ('error' in result && cache.get(cacheKey) === request) cache.delete(cacheKey)
         if (cancelled) return
-        setState(
-          'error' in result
-            ? { status: 'error', error: result.error }
-            : { status: 'ready', models: result.models }
-        )
+        setSnapshot({
+          key: cacheKey,
+          state:
+            'error' in result
+              ? { status: 'error', error: result.error }
+              : { status: 'ready', models: result.models }
+        })
       })
     }
     if (cache.has(cacheKey)) {
@@ -73,8 +71,14 @@ export function usePlatformModels(baseURL: string, apiKey: string, headers: stri
 
   const reload = useCallback(() => {
     cache.delete(cacheKey)
+    setSnapshot(null)
     setAttempt((n) => n + 1)
   }, [cacheKey])
 
+  const state: PlatformModelsState = !canFetch
+    ? { status: 'idle' }
+    : snapshot?.key === cacheKey
+      ? snapshot.state
+      : { status: 'loading' }
   return { ...state, reload }
 }

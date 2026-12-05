@@ -35,12 +35,13 @@ export function AiModelsSection() {
         在这里保存常用的 AI 配置；截图模式和对话模式各自选用其中一个，互不影响
       </p>
       <ApiProfiles>
-        <Field label="API Base URL" note="可选常用平台，也可输入其他 OpenAI 兼容地址">
+        <Field label="API 平台" note="按名称选择，或粘贴兼容服务的 API 地址">
           <SelectBaseURL value={apiBaseURL} onChange={changeApiBaseURL} />
         </Field>
 
-        <Field label="API Key">
+        <Field label={<label htmlFor="profile-api-key">API Key</label>}>
           <SecretInput
+            id="profile-api-key"
             value={apiKey}
             onChange={(value) => updateCredential({ apiKey: value })}
             placeholder="输入 API Key"
@@ -49,44 +50,47 @@ export function AiModelsSection() {
 
         <ModelField />
 
-        <Field
-          label="关闭思考"
-          note="跳过答题前看不见的思考过程，出字更快，难题可能不如开着准；模型不支持时自动忽略"
+        <Advanced
+          label="思考与自定义请求头"
+          defaultOpen={!!apiHeaders.trim() || disableThinking || !!reasoningEffort}
         >
-          <Switch
-            className="scale-y-90"
-            checked={disableThinking}
-            onCheckedChange={(checked) => updateCredential({ disableThinking: checked })}
-          />
-        </Field>
-
-        {/* Thinking that is off has no strength, so the level waits until it is back on */}
-        {!disableThinking && (
           <Field
-            label="思考强度"
-            note="只对会思考的模型有效：越高想得越久、难题越准，出字也越慢；默认由模型自己决定，模型不支持时自动忽略"
+            label="关闭思考"
+            note="跳过答题前看不见的思考过程，出字更快，难题可能不如开着准；模型不支持时自动忽略"
           >
-            <Select
-              value={effortValue(reasoningEffort)}
-              onValueChange={(value) =>
-                updateCredential({ reasoningEffort: normalizeReasoningEffort(value) })
-              }
-            >
-              <SelectTrigger className="w-32 shrink-0 bg-white">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {REASONING_EFFORTS.map((effort) => (
-                  <SelectItem key={effort || DEFAULT_EFFORT} value={effortValue(effort)}>
-                    {REASONING_EFFORT_LABELS[effort]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Switch
+              className="scale-y-90"
+              checked={disableThinking}
+              onCheckedChange={(checked) => updateCredential({ disableThinking: checked })}
+            />
           </Field>
-        )}
 
-        <Advanced defaultOpen={!!apiHeaders.trim()}>
+          {/* Thinking that is off has no strength, so the level waits until it is back on */}
+          {!disableThinking && (
+            <Field
+              label="思考强度"
+              note="只对会思考的模型有效：越高想得越久、难题越准，出字也越慢；默认由模型自己决定，模型不支持时自动忽略"
+            >
+              <Select
+                value={effortValue(reasoningEffort)}
+                onValueChange={(value) =>
+                  updateCredential({ reasoningEffort: normalizeReasoningEffort(value) })
+                }
+              >
+                <SelectTrigger className="w-32 shrink-0 bg-white">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {REASONING_EFFORTS.map((effort) => (
+                    <SelectItem key={effort || DEFAULT_EFFORT} value={effortValue(effort)}>
+                      {REASONING_EFFORT_LABELS[effort]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+
           <ApiHeadersField />
         </Advanced>
       </ApiProfiles>

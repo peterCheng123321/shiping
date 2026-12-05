@@ -58,7 +58,7 @@ export function SnipQuestionDialog() {
         <DialogTitle>{pending?.append ? '追加截图并提问' : '针对截图提问'}</DialogTitle>
         {pending && (
           <img
-            src={`data:image/png;base64,${pending.image}`}
+            src={pending.image}
             alt="框选的截图"
             className="mx-auto max-h-[35vh] w-auto max-w-full rounded-md border border-app-border object-contain"
           />

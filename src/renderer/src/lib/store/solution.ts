@@ -1,89 +1,71 @@
 import { create } from 'zustand'
+import { createWindowView } from './app'
+import {
+  archiveSession,
+  type RoundMetrics,
+  type MeasuredSession
+} from '../../../../shared/round-metrics'
+import type {
+  CaptureFeedback,
+  FollowUp,
+  RoundQuestion,
+  ScreenshotQuestion
+} from '../../../../shared/screenshot'
 
-/** One request round: its reasoning, and where its answer text begins */
-export interface ReasoningRound {
-  /** What the model reasoned in this round; empty for non-thinking models */
-  chunks: string[]
-  /**
-   * Length of the answer text when this round began. Its answer segment is the
-   * text from here to the next round's snapshot.
-   */
-  textStart: number
+interface SolutionRound {
+  metrics?: RoundMetrics
+  answer: string
+  reasoning: string
+  divider: boolean
+  prompt?: ScreenshotQuestion | (FollowUp & { error?: string })
 }
 
-/** A round's collapse state, once the user has clicked its header */
-export interface RoundUi {
-  open: boolean
-  pinned: boolean
-}
+const emptyRound: SolutionRound = { answer: '', reasoning: '', divider: false }
 
 /** The error banner's headings: an AI request failed, or 截图模式's 语音转录 did */
 export const AI_ERROR_TITLE = 'API 调用失败'
 export const VOICE_ERROR_TITLE = '语音转录失败'
 
 interface SolutionState {
+  /** A draft follow-up belongs to this screenshot conversation, including across appended images. */
+  conversationId: number
+  metricHistory: MeasuredSession[]
   isLoading: boolean
-  solutionChunks: string[]
-  /**
-   * Every request — the first screenshot, each appended screenshot, each
-   * follow-up — gets a round, so reasoning and answer text stay paired no
-   * matter which of the two the model produced. Round 0 exists from the moment
-   * the conversation is cleared; later rounds are opened by
-   * `reasoning-round-start`. A round without reasoning shows no block but
-   * still owns its answer segment.
-   *
-   * These live in the store rather than component state because the page is
-   * unmounted whenever the user visits the settings — the conversation must
-   * survive that round trip intact.
-   */
-  reasoningRounds: ReasoningRound[]
-  /** The round reasoning chunks are currently landing in; null when none */
-  liveRound: number | null
-  /** Collapse state the user chose per round; rounds not here follow the stream */
-  roundUi: Record<number, RoundUi>
-  screenshotData: string | null
-  /**
-   * The conversation's thumbnails, as main last sent them (it keeps the last 5).
-   * In the store for the same reason as the rounds: the page remounts after a
-   * visit to the settings, and main only resends them with the next screenshot
-   */
+  capture: CaptureFeedback | null
+  previousRounds: SolutionRound[]
+  currentRound: SolutionRound
+  /** Absent until the user explicitly opens or closes this round's reasoning. */
+  roundOpen: Partial<Record<number, boolean>>
   recentScreenshots: string[]
-  /** Every screenshot sent to the AI, which can exceed the thumbnails kept around */
+  /** Every screenshot sent to the AI, including those beyond the last five previews. */
   screenshotTotal: number
   errorMessage: string | null
-  /** The banner's heading: what failed (an AI request by default, or 语音转录) */
   errorTitle: string
-  /** How long the last request took, in ms; null until one has finished */
   durationMs: number | null
 }
 
 interface SolutionStore extends SolutionState {
-  setIsLoading: (isReceiving: boolean) => void
-  addSolutionChunk: (chunk: string) => void
-  /** Append to the last round, which becomes the live one */
-  addReasoningChunk: (chunk: string) => void
-  /** Open a round for the next request, whose answer text starts at `textStart` */
-  startReasoningRound: (textStart: number) => void
-  setLiveRound: (index: number | null) => void
-  /** The user clicked a round's header: pin it to the state they picked */
+  setMetrics: (metrics: RoundMetrics) => void
+  setIsLoading: (isLoading: boolean) => void
+  appendChunks: (answer: string, reasoning: string) => void
+  startRound: (divider: boolean, prompt?: RoundQuestion) => void
+  failFollowUp: (id: number, message: string) => void
+  setCapture: (capture: CaptureFeedback | null) => void
   setRoundOpen: (index: number, open: boolean) => void
-  setSolutionChunks: (chunks: string[]) => void
-  setScreenshotData: (data: string | null) => void
   setRecentScreenshots: (screenshots: string[], total: number) => void
-  /** `title` heads the banner, `AI_ERROR_TITLE` when absent */
   setErrorMessage: (message: string | null, title?: string) => void
   setDurationMs: (ms: number | null) => void
-  clearSolution: () => void
-  resetState: () => void
+  clearSolution: (prompt?: ScreenshotQuestion) => void
 }
 
 const defaultState: SolutionState = {
+  conversationId: 0,
+  metricHistory: [],
   isLoading: false,
-  solutionChunks: [],
-  reasoningRounds: [],
-  liveRound: null,
-  roundUi: {},
-  screenshotData: null,
+  capture: null,
+  previousRounds: [],
+  currentRound: emptyRound,
+  roundOpen: {},
   recentScreenshots: [],
   screenshotTotal: 0,
   errorMessage: null,
@@ -93,74 +75,66 @@ const defaultState: SolutionState = {
 
 export const useSolutionStore = create<SolutionStore>()((set) => ({
   ...defaultState,
-  setIsLoading: (isReceiving) => {
-    set({ isLoading: isReceiving })
-  },
-  addSolutionChunk: (chunk) => {
-    set((state) => ({
-      solutionChunks: [...state.solutionChunks, chunk]
-    }))
-  },
-  addReasoningChunk: (chunk) => {
+  setMetrics: (metrics) =>
+    set(({ currentRound }) => ({ currentRound: { ...currentRound, metrics } })),
+  setIsLoading: (isLoading) =>
     set((state) => {
-      // A stream that somehow began without a clear still gets a round to land in
-      const rounds =
-        state.reasoningRounds.length > 0 ? state.reasoningRounds : [{ chunks: [], textStart: 0 }]
-      const index = rounds.length - 1
-      const last = rounds[index]
+      if (isLoading)
+        return { isLoading, capture: null, errorMessage: null, errorTitle: AI_ERROR_TITLE }
+      return state.isLoading ? { isLoading } : state
+    }),
+  appendChunks: (answer, reasoning) =>
+    set(({ currentRound }) => ({
+      currentRound: {
+        ...currentRound,
+        answer: currentRound.answer + answer,
+        reasoning: currentRound.reasoning + reasoning
+      }
+    })),
+  startRound: (divider, prompt) =>
+    set(({ previousRounds, currentRound }) => ({
+      previousRounds:
+        prompt?.kind === 'followUp' &&
+        currentRound.prompt?.kind === 'followUp' &&
+        prompt.id === currentRound.prompt.id
+          ? previousRounds
+          : [...previousRounds, currentRound],
+      currentRound: { ...emptyRound, divider, prompt }
+    })),
+  failFollowUp: (id, message) =>
+    set((state) =>
+      state.currentRound.prompt?.kind === 'followUp' && state.currentRound.prompt.id === id
+        ? {
+            currentRound: {
+              ...state.currentRound,
+              prompt: { ...state.currentRound.prompt, error: message }
+            }
+          }
+        : state
+    ),
+  setCapture: (capture) =>
+    set(
+      capture?.kind === 'capturing' ? { capture, isLoading: false, durationMs: null } : { capture }
+    ),
+  setRoundOpen: (index, open) =>
+    set(({ roundOpen }) => ({ roundOpen: { ...roundOpen, [index]: open } })),
+  setRecentScreenshots: (screenshots, total) =>
+    set({ recentScreenshots: screenshots, screenshotTotal: total }),
+  setErrorMessage: (message, title = AI_ERROR_TITLE) =>
+    set({ errorMessage: message, errorTitle: title }),
+  setDurationMs: (ms) => set({ durationMs: ms }),
+  clearSolution: (prompt) =>
+    set((state) => {
       return {
-        reasoningRounds: [...rounds.slice(0, index), { ...last, chunks: [...last.chunks, chunk] }],
-        liveRound: index
+        ...defaultState,
+        conversationId: state.conversationId + 1,
+        metricHistory: archiveSession(state.metricHistory, [
+          ...state.previousRounds.map((round) => round.metrics),
+          state.currentRound.metrics
+        ]),
+        currentRound: prompt ? { ...emptyRound, prompt } : emptyRound
       }
     })
-  },
-  startReasoningRound: (textStart) => {
-    set((state) => ({
-      reasoningRounds: [...state.reasoningRounds, { chunks: [], textStart }],
-      liveRound: null
-    }))
-  },
-  setLiveRound: (index) => {
-    set({ liveRound: index })
-  },
-  setRoundOpen: (index, open) => {
-    set((state) => ({
-      roundUi: { ...state.roundUi, [index]: { open, pinned: true } }
-    }))
-  },
-  setSolutionChunks: (chunks) => {
-    set({ solutionChunks: chunks })
-  },
-  setScreenshotData: (data) => {
-    set({ screenshotData: data })
-  },
-  setRecentScreenshots: (screenshots, total) => {
-    set({ recentScreenshots: screenshots, screenshotTotal: total })
-  },
-  setErrorMessage: (message, title = AI_ERROR_TITLE) => {
-    set({ errorMessage: message, errorTitle: title })
-  },
-  setDurationMs: (ms) => {
-    set({ durationMs: ms })
-  },
-  clearSolution: () => {
-    // A new conversation: the previous screenshots, chunks and timing no longer
-    // apply, and round 0 opens so the text to come is paired with the reasoning
-    // to come
-    set({
-      screenshotData: null,
-      recentScreenshots: [],
-      screenshotTotal: 0,
-      solutionChunks: [],
-      reasoningRounds: [{ chunks: [], textStart: 0 }],
-      liveRound: null,
-      roundUi: {},
-      isLoading: false,
-      errorMessage: null,
-      durationMs: null
-    })
-  },
-  resetState: () => {
-    set(defaultState)
-  }
 }))
+
+export const useSolutionView = createWindowView(useSolutionStore)

@@ -1,7 +1,7 @@
 import { app, globalShortcut, ipcMain, screen } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type { ModelMessage } from 'ai'
-import { applyContentProtection } from './window-privacy'
+import { applyContentProtection, hideWindowWithoutFade, setWindowOpacity } from './window-privacy'
 import {
   showToolbar,
   hideToolbar,
@@ -19,6 +19,14 @@ import {
   type ToolbarActionName
 } from '../shared/toolbar'
 import type { AppMode } from '../shared/api-profile'
+import { RoundMeter } from './round-meter'
+import type {
+  CaptureFeedback,
+  FollowUp,
+  RoundQuestion,
+  ScreenshotAction,
+  ScreenshotQuestion
+} from '../shared/screenshot'
 import { voiceApiKey, voiceKeyLabel } from '../shared/transcription'
 import {
   showMiniBar,
@@ -28,12 +36,16 @@ import {
   moveMiniBar,
   updateMiniBarState
 } from './mini-bar-window'
-import { takeScreenshot } from './take-screenshot'
+import {
+  describeScreenCaptureError,
+  takeScreenshot,
+  type CapturedScreenshot
+} from './take-screenshot'
 import { pickCaptureRegion, pickScreenshot } from './region-picker'
 import type { CaptureRegion } from '../shared/capture-region'
 import { saveScreenshotToDisk } from './save-screenshot'
 import { copyAnswerManually, handleFinishedAnswer } from './save-code'
-import { getSolutionStream, getFollowUpStream, getGeneralStream } from './ai'
+import { getSolutionStream, getFollowUpStream } from './ai'
 import { state, setPageChangeHandler, inModePage } from './state'
 import { settings, getModeProfile, onSettingsChanged } from './settings'
 import {
@@ -106,10 +118,13 @@ function isKeyRepeat(action: string): boolean {
 }
 
 type AbortReason = 'user' | 'new-request'
+type ScreenshotBackend = 'model' | 'agent'
 
 interface StreamContext {
   controller: AbortController
   reason: AbortReason | null
+  meter: RoundMeter
+  backend: ScreenshotBackend
 }
 
 let currentStreamContext: StreamContext | null = null
@@ -119,12 +134,36 @@ let currentStreamContext: StreamContext | null = null
  * only the newest request, if not stopped, goes on to ask the AI.
  */
 let screenshotRequestId = 0
+let pendingCapture: AbortController | null = null
+
+function invalidateCapture(): boolean {
+  screenshotRequestId++
+  if (!pendingCapture) return false
+  pendingCapture.abort()
+  pendingCapture = null
+  return true
+}
+let nextFollowUpId = 0
+interface FollowUpAttempt {
+  round: FollowUp
+  /** The phone keeps a single Markdown string. A retry replaces only this round's suffix. */
+  mobileStart: number
+}
+let failedFollowUp: FollowUpAttempt | null = null
 
 // Conversation history tracking
 let conversationMessages: ModelMessage[] = []
+let conversationBackend: ScreenshotBackend = 'model'
+
+function captureBackend(append: boolean): ScreenshotBackend {
+  if (append) return conversationBackend
+  return settings.screenshotAgentEnabled ? 'agent' : 'model'
+}
+
+let imagePayloadBytes = 0
 /** Streamed text of the active screenshot round (never reasoning, no `---` separators) */
 let currentRoundAnswer = ''
-let recentScreenshots: string[] = [] // 最近截图，水平预览 (限5张)
+let recentThumbnails: string[] = []
 /** Every screenshot in the current conversation, including the ones dropped from the preview */
 let screenshotCount = 0
 let hasAppendSeparator = false
@@ -164,6 +203,18 @@ function sendAnswerChunk(mainWindow: BrowserWindow, text: string) {
   updateMobileAnswer({ text: mobileAnswer.text + text })
 }
 
+/** A divider is layout on the desktop. Only the phone needs it as Markdown. */
+function startAnswerRound(
+  mainWindow: BrowserWindow,
+  divider: boolean,
+  prompt?: RoundQuestion,
+  mobileStart?: number
+): void {
+  mainWindow.webContents.send('reasoning-round-start', divider, prompt)
+  const prefix = mobileAnswer.text.slice(0, mobileStart)
+  updateMobileAnswer({ text: prefix + (divider ? '\n\n---\n\n' : '\n\n') })
+}
+
 const FRONT_REASSERT_DURATION = 8000
 const FRONT_REASSERT_INTERVAL = 100
 const FRONT_RELATIVE_LEVEL = 100
@@ -198,13 +249,25 @@ function setSnipSession(active: boolean): void {
  * any answer still streaming are left alone, so a cancel changes nothing.
  * Any other screenshot sent meanwhile replaces it, and so does leaving the page
  */
-let pendingSnip: { image: string; append: boolean } | null = null
+let pendingSnip: {
+  screenshot: CapturedScreenshot
+  append: boolean
+  backend: ScreenshotBackend
+} | null = null
 
 function setPendingSnip(next: typeof pendingSnip): void {
   if (!pendingSnip && !next) return
   pendingSnip = next
   const mainWindow = global.mainWindow
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('snip-question', next)
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(
+      'snip-question',
+      next && {
+        image: `data:${next.screenshot.upload.mediaType};base64,${next.screenshot.upload.data}`,
+        append: next.append
+      }
+    )
+  }
 }
 
 /**
@@ -293,8 +356,9 @@ function softHideWindow(window: BrowserWindow) {
   stopBackgroundGuard()
   softHiddenPosition = window.getPosition() as [number, number]
   isWindowSoftHidden = true
+  setMainWindowShown(false)
 
-  window.setOpacity(0)
+  setWindowOpacity(window, 0)
   window.setIgnoreMouseEvents(true)
   window.setPosition(...getOffscreenPosition())
   hideToolbar()
@@ -306,10 +370,11 @@ function restoreSoftHiddenWindow(window: BrowserWindow) {
 
   applyContentProtection(window, true)
   window.setPosition(...softHiddenPosition)
-  window.setOpacity(1)
+  setWindowOpacity(window, 1)
 
   isWindowSoftHidden = false
   softHiddenPosition = null
+  syncMainWindowVisibility(window)
   // Not the raw preference: it stays suspended if this is the settings page
   applyIgnoreMouse()
   showToolbar()
@@ -324,6 +389,7 @@ function showMainWindow(window: BrowserWindow) {
     window.show()
   }
 
+  syncMainWindowVisibility(window)
   applyContentProtection(window, process.platform === 'win32')
   showToolbar()
   keepWindowInFront(window)
@@ -397,13 +463,7 @@ function enterMiniBar(mainWindow: BrowserWindow) {
   const anchor = softHiddenPosition ?? (mainWindow.getPosition() as [number, number])
   isMiniBarOn = true
   setToolbarSuppressed(true)
-  if (process.platform === 'win32') {
-    softHideWindow(mainWindow)
-  } else {
-    stopFrontReassert()
-    stopBackgroundGuard()
-    mainWindow.hide()
-  }
+  hideWindow(mainWindow)
   // The bar acts on the mode page it was folded from, and keeps 对话模式
   // listening; only from the settings or help page does it need one
   if (!inModePage()) mainWindow.webContents.send('mini-bar-entered')
@@ -450,6 +510,9 @@ function adjustOpacity(delta: number) {
 
 function abortCurrentStream(reason: AbortReason) {
   if (!currentStreamContext) return
+  const win = global.mainWindow
+  if (!currentStreamContext.controller.signal.aborted && win && !win.isDestroyed())
+    win.webContents.send('solution-metrics', currentStreamContext.meter.snapshot('stopped'))
   currentStreamContext.reason = reason
   currentStreamContext.controller.abort()
 }
@@ -462,16 +525,40 @@ function abortCurrentStream(reason: AbortReason) {
  */
 function beginStream(): StreamContext {
   abortCurrentStream('new-request')
+  failedFollowUp = null
   currentRoundAnswer = ''
-  const streamContext: StreamContext = { controller: new AbortController(), reason: null }
+  const streamContext: StreamContext = {
+    controller: new AbortController(),
+    reason: null,
+    backend: conversationBackend,
+    meter: new RoundMeter(requestStartedAt ?? performance.now(), {
+      count: screenshotCount,
+      bytes: imagePayloadBytes
+    })
+  }
   currentStreamContext = streamContext
   return streamContext
 }
 
+/** Release the CLI and its sandbox children when Electron quits. */
+export function cancelScreenshotWork(): void {
+  invalidateCapture()
+  if (currentStreamContext) {
+    currentStreamContext.reason = 'new-request'
+    currentStreamContext.controller.abort()
+  }
+}
+
 /** Stop the answer, and drop a screenshot still being captured for a new one */
 function stopAnswer(): boolean {
-  screenshotRequestId++
-  if (!currentStreamContext) return false
+  if (invalidateCapture()) {
+    const window = global.mainWindow
+    if (window && !window.isDestroyed()) window.webContents.send('solution-stopped')
+    reportDuration()
+    updateMobileAnswer({ status: 'stopped', error: undefined })
+    return true
+  }
+  if (!currentStreamContext || currentStreamContext.controller.signal.aborted) return false
   abortCurrentStream('user')
   return true
 }
@@ -496,16 +583,13 @@ function applyIgnoreMouse(): void {
  * key, but it now shows only once, so switching to a profile without a key
  * would otherwise leave the shortcut doing nothing at all.
  */
-function reportMissingApiKey(mainWindow: BrowserWindow): void {
-  const message = '截图模式使用的 AI 配置未填写 API Key，请到「设置 → AI 模型」填写'
-  mainWindow.webContents.send('solution-error', message)
-  updateMobileAnswer({ status: 'error', error: message })
-}
+const MISSING_SCREENSHOT_KEY = '截图模式使用的 AI 配置未填写 API Key，请到「设置 → AI 模型」填写'
 
 /** The profile screenshots go out with, or null (after reporting it) when it has no key */
-function screenshotProfileReady(mainWindow: BrowserWindow): boolean {
-  if (getModeProfile('screenshot').apiKey) return true
-  reportMissingApiKey(mainWindow)
+function screenshotProfileReady(mainWindow: BrowserWindow, backend: ScreenshotBackend): boolean {
+  if (backend === 'agent' || getModeProfile('screenshot').apiKey) return true
+  mainWindow.webContents.send('solution-error', MISSING_SCREENSHOT_KEY)
+  updateMobileAnswer({ status: 'error', error: MISSING_SCREENSHOT_KEY })
   return false
 }
 
@@ -599,8 +683,8 @@ function setListenState(listening: typeof state.listening, failed: boolean): voi
 let requestStartedAt: number | null = null
 
 /** Start timing a request; called the moment the user presses the shortcut */
-function startTiming() {
-  requestStartedAt = Date.now()
+function startTiming(startedAt = performance.now()) {
+  requestStartedAt = startedAt
 }
 
 /**
@@ -609,7 +693,7 @@ function startTiming() {
  */
 function reportDuration() {
   if (requestStartedAt === null) return
-  const elapsed = Date.now() - requestStartedAt
+  const elapsed = Math.round(performance.now() - requestStartedAt)
   requestStartedAt = null
   const mainWindow = global.mainWindow
   if (!mainWindow || mainWindow.isDestroyed()) return
@@ -678,40 +762,61 @@ async function runAnswer(
   streamContext: StreamContext,
   createStream: (signal: AbortSignal) => AsyncIterable<StreamChunk>,
   onComplete: (answer: string) => void,
-  { showLoading }: { showLoading: boolean }
-): Promise<void> {
+  followUp?: FollowUpAttempt
+): Promise<boolean> {
   const send = (channel: string, ...args: unknown[]) => {
     if (!mainWindow.isDestroyed()) mainWindow.webContents.send(channel, ...args)
   }
-  if (showLoading) send('ai-loading-start')
+  send('ai-loading-start')
   updateMobileAnswer({ status: 'streaming', error: undefined })
   try {
-    const outcome = await consumeStream(createStream, streamContext.controller, (chunk) => {
-      if (chunk.kind === 'reasoning') {
-        send('reasoning-chunk', chunk.delta)
-      } else {
-        if (currentStreamContext === streamContext) currentRoundAnswer += chunk.delta
-        sendAnswerChunk(mainWindow, chunk.delta)
+    const outcome = await consumeStream(
+      createStream,
+      streamContext.controller,
+      (chunk) => {
+        const milestone = streamContext.meter.observe(chunk)
+        if (chunk.kind === 'reasoning') {
+          send('reasoning-chunk', chunk.delta)
+        } else {
+          if (currentStreamContext === streamContext) currentRoundAnswer += chunk.delta
+          sendAnswerChunk(mainWindow, chunk.delta)
+        }
+        if (milestone) send('solution-metrics', streamContext.meter.snapshot('streaming'))
+      },
+      (usage) => {
+        streamContext.meter.usage = usage
       }
-    })
+    )
+    if (streamContext.reason === 'new-request') return false
+    if (outcome.status !== 'aborted')
+      send(
+        'solution-metrics',
+        streamContext.meter.snapshot(outcome.status === 'complete' ? 'complete' : 'error')
+      )
     if (outcome.status === 'aborted') {
       // Replaced by a newer request, which has set the status already
       if (streamContext.reason === 'user') {
         send('solution-stopped')
-        updateMobileAnswer({ status: 'stopped' })
+        updateMobileAnswer({ status: 'stopped', error: undefined })
       }
     } else if (outcome.status === 'failed') {
       console.error('Error streaming solution:', outcome.error)
       if (!mainWindow.isDestroyed()) {
-        const message = describeAnswerError(mainWindow, outcome.error)
-        send('solution-error', message)
+        const message =
+          streamContext.backend === 'agent'
+            ? extractErrorMessage(outcome.error)
+            : describeAnswerError(mainWindow, outcome.error)
+        failedFollowUp = followUp ?? null
+        send('solution-error', message, followUp?.round.id)
         updateMobileAnswer({ status: 'error', error: message })
       }
     } else {
       onComplete(outcome.text)
       send('solution-complete')
-      updateMobileAnswer({ status: 'done' })
+      updateMobileAnswer({ status: 'done', error: undefined })
+      return true
     }
+    return false
   } finally {
     if (currentStreamContext === streamContext) {
       currentStreamContext = null
@@ -723,7 +828,7 @@ async function runAnswer(
     }
     // A newer request took over and owns the spinner now. It started before
     // this one wound down, so ending it here would clear the new one's
-    if (showLoading && !currentStreamContext) send('ai-loading-end')
+    if (!currentStreamContext && streamContext.reason !== 'new-request') send('ai-loading-end')
   }
 }
 
@@ -801,9 +906,56 @@ function screenshotText(append: boolean, transcription: string, question: string
   return `${context}请结合附上的屏幕截图回答我的问题，以这个问题为准：\n${question}`
 }
 
+/** The desktop shows the user's own words, without the model instructions or transcription. */
+function screenshotQuestion(question: string): ScreenshotQuestion | undefined {
+  return question ? { kind: 'screenshot', question } : undefined
+}
+
 /** The words the 外部知识库 is searched with: a bare screenshot has none */
 const retrievalQuery = (transcription: string, question: string): string =>
   [transcription, question].filter(Boolean).join('\n')
+
+async function* agentAnswer(
+  messages: readonly ModelMessage[],
+  question: string,
+  signal: AbortSignal
+): AsyncIterable<StreamChunk> {
+  const { runScreenshotAgent } = await import('./screenshot-agent')
+  const images: CapturedScreenshot['upload'][] = []
+  const context: string[] = []
+  for (const message of messages) {
+    if (typeof message.content === 'string') {
+      context.push(message.content)
+      continue
+    }
+    for (const part of message.content) {
+      if (part.type === 'text') context.push(part.text)
+      if (
+        part.type === 'image' &&
+        typeof part.image === 'string' &&
+        (part.mediaType === 'image/jpeg' || part.mediaType === 'image/png')
+      ) {
+        images.push({ data: part.image, mediaType: part.mediaType })
+      }
+    }
+  }
+  const request = [context.join('\n\n'), question && `本轮追问：\n${question}`]
+    .filter(Boolean)
+    .join('\n\n')
+  for await (const delta of runScreenshotAgent({ images, question: request, signal })) {
+    yield { kind: 'text', delta }
+  }
+}
+
+function screenshotStream(
+  backend: ScreenshotBackend,
+  signal: AbortSignal,
+  query: string
+): AsyncIterable<StreamChunk> {
+  return backend === 'agent'
+    ? agentAnswer(conversationMessages, '', signal)
+    : getSolutionStream(conversationMessages, signal, query)
+}
 
 /**
  * Start a new conversation from one screenshot, with the transcription text
@@ -811,17 +963,19 @@ const retrievalQuery = (transcription: string, question: string): string =>
  */
 async function startScreenshotConversation(
   mainWindow: BrowserWindow,
-  screenshotData: string,
+  screenshot: CapturedScreenshot,
+  backend: ScreenshotBackend,
   question = ''
 ) {
   // A screenshot held for its question is overtaken by this one
   setPendingSnip(null)
-  saveScreenshotToDisk(screenshotData)
-  const transcriptionText = getTranscriptionText()
+  void saveScreenshotToDisk(screenshot.readPng)
+  const transcriptionText = backend === 'model' ? getTranscriptionText() : ''
   if (transcriptionText) {
     clearTranscriptionText()
     mainWindow.webContents.send('transcription-cleared')
   }
+  conversationBackend = backend
   conversationMessages = [
     {
       role: 'user',
@@ -832,32 +986,31 @@ async function startScreenshotConversation(
         },
         {
           type: 'image',
-          image: screenshotData
+          image: screenshot.upload.data,
+          mediaType: screenshot.upload.mediaType
         }
       ]
     }
   ]
 
-  const streamContext = beginStream()
-  recentScreenshots = [screenshotData]
+  recentThumbnails = [screenshot.thumbnail]
   screenshotCount = 1
+  imagePayloadBytes = screenshot.upload.data.length
+  const streamContext = beginStream()
   hasAppendSeparator = false
-  mainWindow.webContents.send('solution-clear')
+  mainWindow.webContents.send('solution-clear', screenshotQuestion(question))
   updateMobileAnswer({ id: mobileAnswer.id + 1, text: '', screenshots: screenshotCount })
-  mainWindow.webContents.send('screenshots-updated', recentScreenshots, screenshotCount)
-  mainWindow.webContents.send('screenshot-taken', screenshotData)
+  mainWindow.webContents.send('screenshots-updated', recentThumbnails, screenshotCount)
   await runAnswer(
     mainWindow,
     streamContext,
-    (signal) =>
-      getSolutionStream(conversationMessages, signal, retrievalQuery(transcriptionText, question)),
+    (signal) => screenshotStream(backend, signal, retrievalQuery(transcriptionText, question)),
     (answer) => {
       if (!answer) return
       conversationMessages.push({ role: 'assistant', content: answer })
       // 答案已经写完，才复制和保存（中途停止或报错不会走到这里）
       handleFinishedAnswer(answer)
-    },
-    { showLoading: true }
+    }
   )
 }
 
@@ -867,12 +1020,13 @@ async function startScreenshotConversation(
  */
 async function appendToConversation(
   mainWindow: BrowserWindow,
-  screenshotData: string,
+  screenshot: CapturedScreenshot,
   question = ''
 ) {
   setPendingSnip(null)
-  saveScreenshotToDisk(screenshotData)
-  const transcriptionText = getTranscriptionText()
+  void saveScreenshotToDisk(screenshot.readPng)
+  const backend = conversationBackend
+  const transcriptionText = backend === 'model' ? getTranscriptionText() : ''
   if (transcriptionText) {
     clearTranscriptionText()
     mainWindow.webContents.send('transcription-cleared')
@@ -887,39 +1041,30 @@ async function appendToConversation(
       },
       {
         type: 'image',
-        image: screenshotData
+        image: screenshot.upload.data,
+        mediaType: screenshot.upload.mediaType
       }
     ]
   })
 
-  const streamContext = beginStream()
-
-  recentScreenshots.push(screenshotData)
-  recentScreenshots = recentScreenshots.slice(-5) // 限5张
+  recentThumbnails = [...recentThumbnails.slice(-4), screenshot.thumbnail]
   screenshotCount += 1
-  mainWindow.webContents.send('screenshot-taken', screenshotData)
-  mainWindow.webContents.send('screenshots-updated', recentScreenshots, screenshotCount)
+  imagePayloadBytes += screenshot.upload.data.length
+  const streamContext = beginStream()
+  mainWindow.webContents.send('screenshots-updated', recentThumbnails, screenshotCount)
   updateMobileAnswer({ screenshots: screenshotCount })
-  if (!hasAppendSeparator) {
-    sendAnswerChunk(mainWindow, '\n\n---\n\n')
-    hasAppendSeparator = true
-  } else {
-    sendAnswerChunk(mainWindow, '\n\n')
-  }
-  // The appended screenshot gets its own reasoning, shown in its own block
-  mainWindow.webContents.send('reasoning-round-start')
+  startAnswerRound(mainWindow, !hasAppendSeparator, screenshotQuestion(question))
+  hasAppendSeparator = true
   await runAnswer(
     mainWindow,
     streamContext,
-    (signal) =>
-      getGeneralStream(conversationMessages, signal, retrievalQuery(transcriptionText, question)),
+    (signal) => screenshotStream(backend, signal, retrievalQuery(transcriptionText, question)),
     (answer) => {
       if (!answer) return
       conversationMessages.push({ role: 'assistant', content: answer })
       // 答案已经写完，才复制和保存（中途停止或报错不会走到这里）
       handleFinishedAnswer(answer)
-    },
-    { showLoading: true }
+    }
   )
 }
 
@@ -932,22 +1077,44 @@ export function hideMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return
   setSnipSession(false)
   const hadFocus = mainWindow.isFocused()
+  hideWindow(mainWindow)
+  returnFocus(mainWindow, hadFocus)
+  syncShortcuts()
+}
+
+function hideWindow(mainWindow: BrowserWindow): void {
   if (process.platform === 'win32') {
     softHideWindow(mainWindow)
   } else {
     stopFrontReassert()
     stopBackgroundGuard()
-    mainWindow.hide()
+    hideToolbar()
+    hideWindowWithoutFade(mainWindow)
+    // macOS can hide an inactive panel without emitting BrowserWindow's hide event.
+    setMainWindowShown(false)
   }
-  returnFocus(mainWindow, hadFocus)
-  syncShortcuts()
 }
 
 // The header's 隐藏 button, and Esc after 框选识别
 ipcMain.handle('hideMainWindow', () => hideMainWindow())
 
-/** End the 框选识别 session once the user moves on, see `snipSession` */
-export function watchMainWindowFocus(window: BrowserWindow): void {
+function setMainWindowShown(shown: boolean): void {
+  if (state.mainWindowShown === shown) return
+  state.mainWindowShown = shown
+  broadcastAppState()
+}
+
+function syncMainWindowVisibility(window: BrowserWindow): void {
+  setMainWindowShown(isMainWindowShown() && !window.isMinimized())
+}
+
+export function watchMainWindow(window: BrowserWindow): void {
+  const syncVisibility = () => syncMainWindowVisibility(window)
+  window.on('show', syncVisibility)
+  window.on('restore', syncVisibility)
+  window.on('hide', () => setMainWindowShown(false))
+  window.on('minimize', () => setMainWindowShown(false))
+  // A visible, unfocused window still displays live answers.
   window.on('blur', () => setSnipSession(false))
 }
 
@@ -961,6 +1128,80 @@ function scrollPage(direction: 1 | -1): boolean {
   if (!mainWindow || mainWindow.isDestroyed() || !inModePage()) return false
   mainWindow.webContents.send(direction < 0 ? 'scroll-page-up' : 'scroll-page-down')
   return true
+}
+
+function reportCaptureFailure(mainWindow: BrowserWindow, action: ScreenshotAction, error: unknown) {
+  const feedback: CaptureFeedback = { kind: 'failed', action, ...describeScreenCaptureError(error) }
+  mainWindow.webContents.send('capture-feedback', feedback)
+  updateMobileAnswer({ status: 'error', error: feedback.message })
+}
+
+async function captureForAnswer(append: boolean): Promise<void> {
+  const mainWindow = global.mainWindow
+  if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) return
+  const appendToExisting = append && conversationMessages.length > 0
+  const backend = captureBackend(appendToExisting)
+  if (!screenshotProfileReady(mainWindow, backend)) return
+
+  abortCurrentStream('new-request')
+  startTiming()
+  invalidateCapture()
+  const capture = new AbortController()
+  pendingCapture = capture
+  mainWindow.webContents.send('capture-feedback', { kind: 'capturing' } satisfies CaptureFeedback)
+  updateMobileAnswer({ status: 'streaming', error: undefined })
+  let screenshot: CapturedScreenshot
+  try {
+    screenshot = await takeScreenshot(capture.signal)
+  } catch (error) {
+    if (capture.signal.aborted || mainWindow.isDestroyed()) return
+    reportCaptureFailure(mainWindow, append ? 'appendScreenshot' : 'takeScreenshot', error)
+    reportDuration()
+    return
+  } finally {
+    if (pendingCapture === capture) pendingCapture = null
+  }
+  if (capture.signal.aborted || mainWindow.isDestroyed()) return
+  if (appendToExisting) await appendToConversation(mainWindow, screenshot)
+  else await startScreenshotConversation(mainWindow, screenshot, backend)
+}
+
+/** Keep a streaming answer while the user selects an area. Escape leaves it running. */
+async function snipForAnswer(append: boolean): Promise<void> {
+  const mainWindow = global.mainWindow
+  if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) return
+  const appendToExisting = append && conversationMessages.length > 0
+  const backend = captureBackend(appendToExisting)
+  if (!screenshotProfileReady(mainWindow, backend)) return
+  const requestAtStart = screenshotRequestId
+  if (!pendingCapture) mainWindow.webContents.send('capture-feedback', null)
+  let picked: Awaited<ReturnType<typeof pickScreenshot>>
+  try {
+    picked = await whilePicking(mainWindow, () =>
+      pickScreenshot({ append: appendToExisting, askFirst: settings.snipMode === 'ask' })
+    )
+  } catch (error) {
+    if (!mainWindow.isDestroyed() && requestAtStart === screenshotRequestId) {
+      revealMainWindow(mainWindow)
+      reportCaptureFailure(mainWindow, append ? 'snipAppendScreenshot' : 'snipScreenshot', error)
+    }
+    return
+  }
+  if (!picked || mainWindow.isDestroyed()) return
+  // Do not send a selection made for the older conversation to a different backend.
+  if (appendToExisting && backend !== conversationBackend) return
+  revealMainWindow(mainWindow)
+  mainWindow.focus()
+  setSnipSession(true)
+  if (picked.ask) {
+    setPendingSnip({ screenshot: picked.screenshot, append: appendToExisting, backend })
+    return
+  }
+  // Timing for a snip starts on release, and a full-screen capture still pending loses to it.
+  invalidateCapture()
+  startTiming(picked.releasedAt)
+  if (appendToExisting) await appendToConversation(mainWindow, picked.screenshot)
+  else await startScreenshotConversation(mainWindow, picked.screenshot, backend)
 }
 
 const callbacks: Record<string, () => void> = {
@@ -999,113 +1240,10 @@ const callbacks: Record<string, () => void> = {
     }
   },
 
-  takeScreenshot: async () => {
-    const mainWindow = global.mainWindow
-    if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) return
-    if (!screenshotProfileReady(mainWindow)) return
-
-    abortCurrentStream('new-request')
-    // Timing covers the whole wait the user experiences: capture + request + render
-    startTiming()
-    const requestId = ++screenshotRequestId
-    const screenshotData = await takeScreenshot()
-    // Overtaken by a newer screenshot, or stopped, while capturing
-    if (requestId !== screenshotRequestId) return
-    if (!screenshotData || mainWindow.isDestroyed()) return
-    await startScreenshotConversation(mainWindow, screenshotData)
-  },
-
-  /**
-   * Drag out an area and get an answer about just that, leaving the capture
-   * region alone: the screenshot-tool way, with the window kept hidden until
-   * needed. So the answer is shown even if the window was hidden; a cancelled
-   * pick leaves the window as it was. 「框选后」 (`snipMode`) can hold the
-   * screenshot back for a question instead (`pendingSnip`); Shift held as the
-   * drag ends does the other of the two.
-   */
-  snipScreenshot: async () => {
-    const mainWindow = global.mainWindow
-    if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) return
-    if (!screenshotProfileReady(mainWindow)) return
-
-    const picked = await whilePicking(mainWindow, () =>
-      pickScreenshot({ askFirst: settings.snipMode === 'ask' })
-    )
-    if (!picked || mainWindow.isDestroyed()) return
-    revealMainWindow(mainWindow)
-    // The picker had the keyboard; the window takes it over, for Esc (and the question)
-    mainWindow.focus()
-    setSnipSession(true)
-    if (picked.ask) {
-      setPendingSnip({ image: picked.image, append: false })
-      return
-    }
-    // The wait starts when the drag ends, not while the user is still picking
-    startTiming()
-    // A screenshot still being captured from before the drag ended loses to this one
-    screenshotRequestId++
-    await startScreenshotConversation(mainWindow, picked.image)
-  },
-
-  // Append screenshot for continuous capture (if conversation exists)
-  appendScreenshot: async () => {
-    const mainWindow = global.mainWindow
-    if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) return
-    if (!screenshotProfileReady(mainWindow)) return
-
-    // Fallback to first screenshot if no conversation
-    if (conversationMessages.length === 0) {
-      callbacks.takeScreenshot()
-      return
-    }
-
-    abortCurrentStream('new-request')
-    startTiming()
-
-    const requestId = ++screenshotRequestId
-    const screenshotData = await takeScreenshot()
-    // Overtaken by a newer screenshot, or stopped, while capturing
-    if (requestId !== screenshotRequestId) return
-    if (!screenshotData || mainWindow.isDestroyed()) return
-    await appendToConversation(mainWindow, screenshotData)
-  },
-
-  /**
-   * Append to the current conversation an area the user drags out: the
-   * 追加截图 of 框选识别, from its shortcut or the tray menu. Unlike `appendScreenshot` an answer
-   * still streaming is left alone until the drag ends: a pick takes seconds
-   * and may be cancelled, and an answer that finishes meanwhile joins the
-   * conversation ahead of the new screenshot.
-   */
-  snipAppendScreenshot: async () => {
-    const mainWindow = global.mainWindow
-    if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) return
-    if (!screenshotProfileReady(mainWindow)) return
-
-    // Nothing to append to: start one, like `appendScreenshot` does
-    if (conversationMessages.length === 0) {
-      callbacks.snipScreenshot()
-      return
-    }
-
-    const picked = await whilePicking(mainWindow, () =>
-      pickScreenshot({ append: true, askFirst: settings.snipMode === 'ask' })
-    )
-    if (!picked || mainWindow.isDestroyed()) return
-    revealMainWindow(mainWindow)
-    // The picker took the keyboard from the app in front; as after 框选识别 the
-    // window keeps it, so Esc hides it
-    mainWindow.focus()
-    setSnipSession(true)
-    if (picked.ask) {
-      setPendingSnip({ image: picked.image, append: true })
-      return
-    }
-    startTiming()
-    // A screenshot still being captured from before the drag ended loses to this one
-    screenshotRequestId++
-    await appendToConversation(mainWindow, picked.image)
-  },
+  takeScreenshot: () => captureForAnswer(false),
+  appendScreenshot: () => captureForAnswer(true),
+  snipScreenshot: () => snipForAnswer(false),
+  snipAppendScreenshot: () => snipForAnswer(true),
 
   // Stop current AI solution stream, or 对话模式's hints
   stopSolutionStream: () => {
@@ -1254,7 +1392,8 @@ function runMobileCommand(
       if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) {
         return { ok: false, message: '电脑当前不在截图模式' }
       }
-      if (!screenshotProfileReady(mainWindow)) {
+      const backend = captureBackend(action === 'append' && conversationMessages.length > 0)
+      if (!screenshotProfileReady(mainWindow, backend)) {
         return { ok: false, message: '截图模式使用的 AI 配置未填写 API Key' }
       }
       void callbacks[action === 'append' ? 'appendScreenshot' : 'takeScreenshot']()
@@ -1555,67 +1694,79 @@ ipcMain.handle('sendSnipQuestion', (_event, question: string) => {
   const pending = pendingSnip
   if (!mainWindow || mainWindow.isDestroyed() || !pending || !state.inCoderPage) return
   setPendingSnip(null)
-  if (!screenshotProfileReady(mainWindow)) return
+  if (!screenshotProfileReady(mainWindow, pending.backend)) return
   startTiming()
   // A screenshot still being captured from before the question was sent loses to this one
-  screenshotRequestId++
+  invalidateCapture()
   const text = typeof question === 'string' ? question.trim() : ''
   // Appending needs a conversation; a new screenshot started one or none was left
   if (pending.append && conversationMessages.length > 0) {
-    void appendToConversation(mainWindow, pending.image, text)
+    void appendToConversation(mainWindow, pending.screenshot, text)
   } else {
-    void startScreenshotConversation(mainWindow, pending.image, text)
+    void startScreenshotConversation(mainWindow, pending.screenshot, pending.backend, text)
   }
 })
 
 // The question box was closed: the held screenshot is dropped, nothing else changes
 ipcMain.handle('cancelSnipQuestion', () => setPendingSnip(null))
 
-ipcMain.handle('sendFollowUpQuestion', async (_event, question: string) => {
-  const mainWindow = global.mainWindow
-  if (!mainWindow || mainWindow.isDestroyed() || !state.inCoderPage) {
-    return { success: false, error: 'Invalid state' }
-  }
-  if (!screenshotProfileReady(mainWindow)) {
-    return { success: false, error: 'Missing API key' }
-  }
-
-  // Validate that there's an active conversation
-  if (conversationMessages.length === 0) {
-    return { success: false, error: 'No active conversation' }
-  }
-
+/** Only a completed follow-up enters the model history. A retry reads the current AI profile. */
+async function runFollowUp(mainWindow: BrowserWindow, attempt: FollowUpAttempt) {
+  const { question } = attempt.round
   startTiming()
   const streamContext = beginStream()
-
-  // Add a separator before the follow-up response
-  sendAnswerChunk(mainWindow, '\n\n---\n\n')
-  // The follow-up gets its own reasoning, shown in its own block
-  mainWindow.webContents.send('reasoning-round-start')
-
-  await runAnswer(
+  startAnswerRound(mainWindow, true, attempt.round, attempt.mobileStart)
+  const success = await runAnswer(
     mainWindow,
     streamContext,
-    (signal) => getFollowUpStream(conversationMessages, question, signal),
+    (signal) => {
+      if (streamContext.backend === 'agent')
+        return agentAnswer(conversationMessages, question, signal)
+      if (!getModeProfile('screenshot').apiKey) throw new Error(MISSING_SCREENSHOT_KEY)
+      return getFollowUpStream(conversationMessages, question, signal)
+    },
     (answer) => {
-      // Update conversation history with user question and assistant response
-      conversationMessages.push({
-        role: 'user',
-        content: [
-          {
-            type: 'text',
-            text: question
-          }
-        ]
-      })
+      conversationMessages.push({ role: 'user', content: [{ type: 'text', text: question }] })
       if (answer) {
         conversationMessages.push({ role: 'assistant', content: answer })
-        // 追问也可能给出完整解法，同样处理
         handleFinishedAnswer(answer)
       }
     },
-    { showLoading: false }
+    attempt
   )
+  return { success }
+}
 
-  return { success: true }
+ipcMain.handle('sendFollowUpQuestion', (_event, input: unknown) => {
+  const mainWindow = global.mainWindow
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    !state.inCoderPage ||
+    !conversationMessages.length ||
+    pendingCapture
+  ) {
+    return { success: false, error: '当前无法追问，请等待截图完成。' }
+  }
+  const question = typeof input === 'string' ? input.trim() : ''
+  if (!question) return { success: false, error: '请输入追问内容。' }
+  if (failedFollowUp?.round.question === question) return runFollowUp(mainWindow, failedFollowUp)
+  return runFollowUp(mainWindow, {
+    round: { kind: 'followUp', id: ++nextFollowUpId, question },
+    mobileStart: mobileAnswer.text.length
+  })
+})
+
+ipcMain.handle('retryFollowUp', (_event, id: unknown) => {
+  const mainWindow = global.mainWindow
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    !state.inCoderPage ||
+    pendingCapture ||
+    !failedFollowUp ||
+    failedFollowUp.round.id !== id
+  )
+    return { success: false }
+  return runFollowUp(mainWindow, failedFollowUp)
 })

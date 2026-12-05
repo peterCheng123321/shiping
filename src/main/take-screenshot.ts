@@ -2,12 +2,15 @@ import {
   desktopCapturer,
   ipcMain,
   screen,
+  shell,
+  systemPreferences,
   type DesktopCapturerSource,
   type Display,
   type NativeImage
 } from 'electron'
 import { regionToPixels, type RegionRect } from '../shared/capture-region'
 import { settings } from './settings'
+import { withWindowsHiddenForCapture } from './window-privacy'
 
 /** A connected screen, as offered by the capture-screen picker in settings */
 export interface DisplayOption {
@@ -53,10 +56,13 @@ export function findScreenSource(
  */
 export async function captureScreens(
   thumbnailSize: Electron.Size,
-  displays: Display[]
+  displays: Display[],
+  signal?: AbortSignal
 ): Promise<DesktopCapturerSource[]> {
-  const capture = (): Promise<DesktopCapturerSource[]> =>
-    desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
+  const capture = (): Promise<DesktopCapturerSource[]> => {
+    signal?.throwIfAborted()
+    return desktopCapturer.getSources({ types: ['screen'], thumbnailSize, fetchWindowIcons: false })
+  }
   const sources = await capture()
   const hasEmpty = displays.some((d) => findScreenSource(sources, d)?.thumbnail.isEmpty())
   return hasEmpty ? capture() : sources
@@ -81,37 +87,129 @@ function getCaptureTarget(): { display: Display; region: RegionRect | null } {
   return { display, region: null }
 }
 
-export function takeScreenshot(): Promise<string | void> {
-  const mainWindow = global.mainWindow
-  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve()
+export interface CapturedScreenshot {
+  /** Encoded once, then reused verbatim for this image in every request. */
+  upload: { mediaType: 'image/png' | 'image/jpeg'; data: string }
+  /** Original resolution and lossless pixels for the optional local save. */
+  readPng: () => Buffer
+  /** Base64 PNG sized for the gallery's 160 CSS pixel tiles on a 2x display. */
+  thumbnail: string
+}
 
+export const EMPTY_SCREEN_MESSAGE = '未取得屏幕图像，请确认显示器已连接后重试。'
+
+const JPEG_QUALITY = 90
+
+/** Sample full-resolution strips so tiny glyphs and flat charts are represented
+ * at their actual scale. Only switch when the expected transfer saving is substantial. */
+function preferJpeg(image: NativeImage, width: number, height: number): boolean {
+  if (width * height < 400_000 || height < 96) return false
+  const stripHeight = 16
+  const positions = [0.2, 0.5, 0.8]
+  let pngBytes = 0
+  let jpegBytes = 0
+  for (const position of positions) {
+    const strip = image.crop({
+      x: 0,
+      y: Math.floor((height - stripHeight) * position),
+      width,
+      height: stripHeight
+    })
+    pngBytes += strip.toPNG().length
+    jpegBytes += strip.toJPEG(JPEG_QUALITY).length
+  }
+  const estimatedPngBytes = (pngBytes * height) / (stripHeight * positions.length)
+  return estimatedPngBytes >= 256 * 1024 && jpegBytes > 0 && jpegBytes < 0.65 * pngBytes
+}
+
+function encodeScreenshot(image: NativeImage): CapturedScreenshot {
+  const { width, height } = image.getSize()
+  let png: Buffer | undefined
+  const readPng = () => (png ??= image.toPNG())
+  const jpeg = preferJpeg(image, width, height) ? image.toJPEG(JPEG_QUALITY) : undefined
+  const upload: CapturedScreenshot['upload'] = jpeg?.length
+    ? { mediaType: 'image/jpeg', data: jpeg.toString('base64') }
+    : { mediaType: 'image/png', data: readPng().toString('base64') }
+  const scale = Math.min(1, 320 / Math.max(width, height))
+  if (scale === 1) return { readPng, upload, thumbnail: upload.data }
+  const preview = image.resize({
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale))
+  })
+  const thumbnail = preview.isEmpty()
+    ? readPng().toString('base64')
+    : preview.toPNG().toString('base64')
+  return { readPng, upload, thumbnail }
+}
+
+export async function takeScreenshot(
+  signal = new AbortController().signal
+): Promise<CapturedScreenshot> {
   const { display, region } = getCaptureTarget()
   const { width, height } = display.size
-
-  return captureScreens({ width, height }, [display])
-    .then((sources) => {
-      if (sources.length === 0) return undefined
-      const { thumbnail } = findScreenSource(sources, display) ?? sources[0]
-      const image = region ? thumbnail.crop(regionToPixels(region, thumbnail.getSize())) : thumbnail
-      return image.toPNG().toString('base64')
-    })
-    .catch((error) => {
-      console.error('Error taking screenshot:', error)
-    })
+  const sources = await withWindowsHiddenForCapture(
+    { signal, refreshRate: display.displayFrequency },
+    () => captureScreens({ width, height }, [display], signal)
+  )
+  const source = findScreenSource(sources, display) ?? sources[0]
+  if (!source || source.thumbnail.isEmpty()) throw new Error(EMPTY_SCREEN_MESSAGE)
+  const image = source.thumbnail
+  return encodeScreenshot(region ? image.crop(regionToPixels(region, image.getSize())) : image)
 }
+
+/** Only offer the system settings link when the failure actually indicates a permissions issue. */
+export function describeScreenCaptureError(error: unknown) {
+  if (process.platform === 'darwin') {
+    const status = systemPreferences.getMediaAccessStatus('screen')
+    if (
+      status === 'denied' ||
+      status === 'restricted' ||
+      (error instanceof Error &&
+        (error.name === 'NotAllowedError' ||
+          /permission denied|not permitted|not authorized/i.test(error.message)))
+    ) {
+      return {
+        permissionSettings: true,
+        message:
+          '请在「系统设置 → 隐私与安全 → 录屏与系统录音」中允许识屏。若系统提示重新打开应用，请重开后再截图。'
+      }
+    }
+  }
+  const detail = error instanceof Error ? error.message : ''
+  const message =
+    !detail || detail === EMPTY_SCREEN_MESSAGE
+      ? EMPTY_SCREEN_MESSAGE
+      : `无法读取屏幕图像（${detail}），请重试。`
+  return { permissionSettings: false, message }
+}
+
+ipcMain.handle('openScreenRecordingSettings', async () => {
+  if (process.platform !== 'darwin') return false
+  try {
+    await shell.openExternal(
+      'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+    )
+    return true
+  } catch {
+    return false
+  }
+})
 
 /**
  * An area of a capture of `display`, taken at whatever resolution, as the
  * screenshot takeScreenshot() would make of it: sized in DIPs, not physical
  * pixels, so it costs the model what the same area of a full capture would.
  */
-export function cropScreenshot(capture: NativeImage, display: Display, area: RegionRect): string {
+export function cropScreenshot(
+  capture: NativeImage,
+  display: Display,
+  area: RegionRect
+): CapturedScreenshot {
   const { width, height } = regionToPixels(area, display.size)
-  return capture
-    .crop(regionToPixels(area, capture.getSize()))
-    .resize({ width, height, quality: 'best' })
-    .toPNG()
-    .toString('base64')
+  const cropped = capture.crop(regionToPixels(area, capture.getSize()))
+  const size = cropped.getSize()
+  if (size.width === width && size.height === height) return encodeScreenshot(cropped)
+  return encodeScreenshot(cropped.resize({ width, height, quality: 'best' }))
 }
 
 /** Connected screens, numbered left to right so the list matches the desk */

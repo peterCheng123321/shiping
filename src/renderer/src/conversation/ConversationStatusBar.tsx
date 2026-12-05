@@ -4,8 +4,8 @@ import ShortcutRenderer from '@/components/ShortcutRenderer'
 import { useAppStore } from '@/lib/store/app'
 import { useSettingsStore, type HintMode } from '@/lib/store/settings'
 import { useShortcutsStore } from '@/lib/store/shortcuts'
-import { useTranscriptionStore } from '@/lib/store/transcription'
-import { useConversationStore } from '@/lib/store/conversation'
+import { useTranscriptionView } from '@/lib/store/transcription'
+import { useConversationView } from '@/lib/store/conversation'
 import { toggleHintMode, toggleListening } from './listening'
 
 const HINT_MODES: { value: HintMode; label: string }[] = [
@@ -19,8 +19,8 @@ export function ConversationStatusBar() {
   const { shortcuts } = useShortcutsStore()
   const hintMode = useSettingsStore((state) => state.conversationHintMode)
   const hideShortcutHints = useSettingsStore((state) => state.hideShortcutHints)
-  const isTranscribing = useTranscriptionStore((state) => state.isTranscribing)
-  const streaming = useConversationStore((state) =>
+  const isTranscribing = useTranscriptionView((state) => state.isTranscribing)
+  const streaming = useConversationView((state) =>
     state.hints.some((h) => h.status === 'streaming' || h.status === 'waiting')
   )
 

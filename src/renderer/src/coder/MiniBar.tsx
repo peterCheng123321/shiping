@@ -60,10 +60,11 @@ export function MiniBar() {
       >
         <GripVertical />
       </div>
-      {MINI_BAR_ACTIONS[mode].map(({ action, Icon }) => (
+      {MINI_BAR_ACTIONS[mode].map(({ action, Icon, label }) => (
         <ToolbarButton
           key={action}
           action={action}
+          label={label}
           hoverDelay={hoverDelay}
           {...(action === 'toggleTranscription'
             ? micButton(listening, listenFailed)

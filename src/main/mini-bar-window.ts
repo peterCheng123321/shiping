@@ -1,7 +1,12 @@
 import { join } from 'node:path'
 import { app, BrowserWindow, ipcMain, screen, type WebContents } from 'electron'
 import { is } from '@electron-toolkit/utils'
-import { applyContentProtection, registerStealthWindow } from './window-privacy'
+import {
+  applyContentProtection,
+  hideWindowWithoutFade,
+  registerStealthWindow,
+  setWindowOpacity
+} from './window-privacy'
 import type { AppMode } from '../shared/api-profile'
 
 /** What the bar's buttons depend on: which mode's buttons, and the microphone's icon */
@@ -225,7 +230,7 @@ export function hideMiniBar(): void {
   isMiniBarShown = false
   if (!miniBarWindow || miniBarWindow.isDestroyed()) return
   miniBarPosition = miniBarWindow.getPosition() as [number, number]
-  miniBarWindow.hide()
+  hideWindowWithoutFade(miniBarWindow)
 }
 
 /** The mode whose buttons the bar shows, if `sender` is the bar's own renderer */
@@ -266,7 +271,7 @@ function stopTopMostGuard(): void {
 export function setMiniBarOpacity(opacity: number): void {
   miniBarOpacity = opacity
   if (!miniBarWindow || miniBarWindow.isDestroyed()) return
-  miniBarWindow.setOpacity(opacity)
+  setWindowOpacity(miniBarWindow, opacity)
 }
 
 /** Its renderer has its own store copy, so it gets the toolbar's settings pushed the same way */

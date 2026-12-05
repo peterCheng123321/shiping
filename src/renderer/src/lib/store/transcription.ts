@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { createWindowView } from './app'
 
 interface TranscriptionState {
   isTranscribing: boolean
@@ -28,3 +29,5 @@ export const useTranscriptionStore = create<TranscriptionStore>()((set) => ({
   setError: (msg) => set({ errorMessage: msg }),
   resetState: () => set(defaultState)
 }))
+
+export const useTranscriptionView = createWindowView(useTranscriptionStore)

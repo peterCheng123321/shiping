@@ -73,11 +73,12 @@ test('screenshot toggle cancels a pending capture without starting recognition a
     },
     '@/lib/store/transcription': { useTranscriptionStore: store },
     '@/lib/store/solution': {
-      useSolutionStore: () => ({
-        setErrorMessage() {
-          /* unused mock */
-        }
-      })
+      useSolutionStore: (select) =>
+        select({
+          setErrorMessage() {
+            /* unused mock */
+          }
+        })
     },
     '@/lib/audio-capture': {
       startAudioCapture: () =>

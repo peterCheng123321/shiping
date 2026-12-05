@@ -12,9 +12,9 @@ import type { StreamChunk } from './stream'
 // The system prompts are fully managed by the renderer (prompt scenes in the
 // settings store, one active scene per mode) and synced here via
 // updateAppSettings on app startup. The mode's 资料库 material goes first
-function getSystemPrompt(mode: AppMode, extra?: string) {
+function getSystemPrompt(mode: AppMode) {
   const prompt = mode === 'screenshot' ? settings.customPrompt : settings.conversationPrompt
-  return [getKnowledgePrompt(mode), prompt, extra].filter(Boolean).join('\n\n') || undefined
+  return [getKnowledgePrompt(mode), prompt].filter(Boolean).join('\n\n') || undefined
 }
 
 /** Tell the user once that the active model ignores the profile's 「关闭思考」 */
@@ -47,17 +47,53 @@ function createFetch(profile: ApiProfile): typeof fetch {
   return apiFetch
 }
 
-function createProvider(profile: ApiProfile) {
+const usageRefusals = new Set<string>()
+
+function createProvider(profile: ApiProfile, measure: boolean) {
+  const baseURL = profile.apiBaseURL.trim() || DEFAULT_API_BASE_URL
+  const capability = JSON.stringify([baseURL, getModel(profile)])
+  const includeUsage = measure && !usageRefusals.has(capability)
+  const transport = createFetch(profile)
   // The app only ever talks OpenAI-compatible chat-completions; this provider
   // also surfaces thinking models' reasoning (`reasoning_content` / `reasoning`
   // deltas) as reasoning stream parts, which @ai-sdk/openai drops. It has no
   // default base URL, so an empty one means OpenAI here as everywhere else
   return createOpenAICompatible({
     name: 'shiping',
-    baseURL: profile.apiBaseURL.trim() || DEFAULT_API_BASE_URL,
+    baseURL,
     apiKey: profile.apiKey,
     headers: buildRequestHeaders(profile.apiKey, profile.apiHeaders),
-    fetch: createFetch(profile)
+    includeUsage,
+    fetch: !includeUsage
+      ? transport
+      : async (input, init) => {
+          const response = await transport(input, init)
+          if (
+            (response.status !== 400 && response.status !== 422) ||
+            typeof init?.body !== 'string'
+          )
+            return response
+          // Some compatible servers reject stream_options. Retry only this explicit
+          // parameter rejection, before any output could have been streamed.
+          const detail = await response
+            .clone()
+            .text()
+            .catch(() => '')
+          if (!/stream_options|include_usage/i.test(detail) || init.signal?.aborted) return response
+          const body: unknown = JSON.parse(init.body)
+          if (!body || typeof body !== 'object' || !('stream_options' in body)) return response
+          const { stream_options: options, ...remaining } = body
+          if (
+            !options ||
+            typeof options !== 'object' ||
+            !('include_usage' in options) ||
+            options.include_usage !== true
+          )
+            return response
+          const retry = await transport(input, { ...init, body: JSON.stringify(remaining) })
+          if (retry.ok) usageRefusals.add(capability)
+          return retry
+        }
   })
 }
 
@@ -76,10 +112,39 @@ function getModel(profile: ApiProfile) {
 async function* streamChunks(
   fullStream: AsyncIterable<TextStreamPart<ToolSet>>
 ): AsyncIterable<StreamChunk> {
+  let legacyCacheHits: number | undefined
   for await (const event of fullStream) {
     if (event.type === 'reasoning-delta') yield { kind: 'reasoning', delta: event.text }
     else if (event.type === 'text-delta') yield { kind: 'text', delta: event.text }
+    else if (event.type === 'raw') {
+      // Older compatible gateways expose only DeepSeek's flat cache counter.
+      const raw = event.rawValue
+      if (
+        raw &&
+        typeof raw === 'object' &&
+        'usage' in raw &&
+        raw.usage &&
+        typeof raw.usage === 'object' &&
+        'prompt_cache_hit_tokens' in raw.usage
+      ) {
+        legacyCacheHits = tokenCount(raw.usage.prompt_cache_hit_tokens) ?? legacyCacheHits
+      }
+    } else if (event.type === 'finish-step') {
+      yield {
+        kind: 'usage',
+        usage: {
+          inputTokens: tokenCount(event.usage.inputTokens),
+          cachedInputTokens: tokenCount(event.usage.cachedInputTokens) ?? legacyCacheHits,
+          outputTokens: tokenCount(event.usage.outputTokens),
+          reasoningTokens: tokenCount(event.usage.reasoningTokens)
+        }
+      }
+    }
   }
+}
+
+function tokenCount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
 /**
@@ -93,19 +158,20 @@ async function* streamWith(
   abortSignal: AbortSignal | undefined,
   {
     query,
-    extraSystem,
-    system = getSystemPrompt(mode, extraSystem)
-  }: { query?: string; extraSystem?: string; system?: string } = {}
+    system = getSystemPrompt(mode),
+    measure = true
+  }: { query?: string; system?: string; measure?: boolean } = {}
 ): AsyncIterable<StreamChunk> {
   const reference = await getExternalReference(mode, query, abortSignal)
   const profile = getModeProfile(mode)
-  const openai = createProvider(profile)
+  const openai = createProvider(profile, measure)
 
   const { fullStream } = streamText({
     model: openai.chatModel(getModel(profile)),
     system,
     messages: withReference(messages, reference),
     abortSignal,
+    includeRawChunks: measure,
     onError: (err) => {
       throw err.error ?? err
     }
@@ -113,7 +179,8 @@ async function* streamWith(
   yield* streamChunks(fullStream)
 }
 
-/** `query`: the transcription sent with the screenshot, if any */
+/** First and appended screenshots share a cacheable prompt prefix. The
+ * instruction to combine screenshots travels in the appended user message. */
 export function getSolutionStream(
   messages: ModelMessage[],
   abortSignal?: AbortSignal,
@@ -143,18 +210,6 @@ export function getFollowUpStream(
   return streamWith('screenshot', updatedMessages, abortSignal, { query: userQuestion })
 }
 
-/** `query`: the transcription sent with the appended screenshot, if any */
-export function getGeneralStream(
-  messages: ModelMessage[],
-  abortSignal?: AbortSignal,
-  query?: string
-) {
-  return streamWith('screenshot', messages, abortSignal, {
-    query,
-    extraSystem: '注意：如果有多张截图，请结合所有截图内容进行完整分析，不要遗漏任何部分。'
-  })
-}
-
 /**
  * 对话模式: a hint for what the other side just said, with the conversation
  * profile. `query`: those sentences, for the 外部知识库
@@ -170,10 +225,15 @@ export function getHintStream(messages: ModelMessage[], abortSignal?: AbortSigna
  * first chunk; nothing it says is used.
  */
 export function getPrewarmStream(abortSignal?: AbortSignal) {
-  return streamWith('conversation', [{ role: 'user', content: '好' }], abortSignal)
+  return streamWith('conversation', [{ role: 'user', content: '好' }], abortSignal, {
+    measure: false
+  })
 }
 
 /** 对话模式's rolling memo (conversation.ts): its own instructions, without 资料库 or scene */
 export function getMemoStream(system: string, prompt: string, abortSignal?: AbortSignal) {
-  return streamWith('conversation', [{ role: 'user', content: prompt }], abortSignal, { system })
+  return streamWith('conversation', [{ role: 'user', content: prompt }], abortSignal, {
+    system,
+    measure: false
+  })
 }

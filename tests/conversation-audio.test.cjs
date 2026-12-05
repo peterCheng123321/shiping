@@ -100,6 +100,20 @@ function harness(t, extra = {}) {
 }
 const flush = () => new Promise((r) => setImmediate(r))
 
+test('clearing a conversation archives a visible active hint as stopped', async (t) => {
+  const h = harness(t, { conversationHintMode: 'manual' })
+  h.say('解释一下线程池', true, 'system')
+  h.api.requestHint()
+  assert.equal(h.snapshot().hints[0].status, 'streaming')
+  h.api.clearConversation()
+  await flush()
+  const [session] = h.snapshot().metricHistory
+  assert.equal(session.summary.rounds, 0)
+  const { metrics } = session.rounds[0]
+  assert.equal(metrics.status, 'stopped')
+  assert.ok(metrics.durationMs >= metrics.firstAnswerMs)
+})
+
 test('interleaved revisions keep independent speakers and own speech never triggers or cancels hints', async (t) => {
   const h = harness(t)
   h.say('请解释线程池', false, 'system')

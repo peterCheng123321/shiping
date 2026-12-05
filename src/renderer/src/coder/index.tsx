@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { stopListening } from '@/conversation/listening'
 import { useSettingsStore } from '@/lib/store/settings'
 import { useTranscriptionStore } from '@/lib/store/transcription'
@@ -23,9 +24,8 @@ export default function CoderPage() {
   const key = voiceApiKey(settings)
   const provider = normalizeTranscriptionProvider(settings.transcriptionProvider)
   const keyLabel = voiceKeyLabel(settings)
-  const { isTranscribing, setIsTranscribing, setTranscriptionText, clearText } =
-    useTranscriptionStore()
-  const { setErrorMessage } = useSolutionStore()
+  const { setIsTranscribing, setTranscriptionText, clearText } = useTranscriptionStore.getState()
+  const setErrorMessage = useSolutionStore((state) => state.setErrorMessage)
   const operation = useRef(0)
   const starting = useRef(false)
 
@@ -91,7 +91,7 @@ export default function CoderPage() {
     return () => {
       window.api.removeToggleTranscriptionListener()
     }
-  }, [isTranscribing, key, keyLabel, provider, setIsTranscribing, setErrorMessage])
+  }, [key, keyLabel, provider, setIsTranscribing, setErrorMessage])
 
   useEffect(() => {
     window.api.onTranscriptionText((data) => {
@@ -126,13 +126,37 @@ export default function CoderPage() {
   }, [])
 
   return (
-    <div className="relative h-screen">
+    <div className="coder-page relative flex h-screen flex-col">
       <AppHeader mode="screenshot" />
-      <AppContent />
-      <TranscriptionBar />
-      <AppStatusBar />
+      <ScreenshotWorkspace atTop={settings.screenshotBarPosition === 'top'} />
       <SnipQuestionDialog />
-      <PrerequisitesChecker />
+      <PrerequisitesChecker mode="screenshot" />
+    </div>
+  )
+}
+
+function ScreenshotWorkspace({ atTop }: { atTop: boolean }) {
+  const readingArea = useRef<HTMLDivElement>(null)
+  const [actionsHost] = useState(() => document.createElement('div'))
+
+  useLayoutEffect(() => {
+    const reading = readingArea.current
+    const workspace = reading?.parentElement
+    if (!workspace || !reading) return
+    const before = atTop ? reading : null
+    // Only the portal host moves. Its focus and selection survive the native
+    // move, and the answer and its nested scrollers stay in the document.
+    if (actionsHost.isConnected) workspace.moveBefore(actionsHost, before)
+    else workspace.insertBefore(actionsHost, before)
+  }, [actionsHost, atTop])
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div ref={readingArea} className="flex min-h-0 flex-1 flex-col bg-app-surface">
+        <TranscriptionBar />
+        <AppContent />
+      </div>
+      {createPortal(<AppStatusBar atTop={atTop} />, actionsHost)}
     </div>
   )
 }

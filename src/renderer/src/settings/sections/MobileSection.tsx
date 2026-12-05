@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import ShortcutRenderer from '@/components/ShortcutRenderer'
 import { useSettingsStore } from '@/lib/store/settings'
 import { useShortcutsStore } from '@/lib/store/shortcuts'
+import { useAppStore } from '@/lib/store/app'
 import { isMac } from '@/lib/utils/env'
 import type { MobileLinkState, MobileSyncStatus } from '../../../../shared/mobile'
 import { Advanced, Field, SecretInput, SettingsCard } from '../components'
@@ -18,8 +19,10 @@ const STATUS_POLL = 2000
 const newLanKey = () => crypto.randomUUID().replaceAll('-', '')
 
 function useMobileStatus(): MobileSyncStatus | null {
+  const shown = useAppStore((state) => state.mainWindowShown)
   const [status, setStatus] = useState<MobileSyncStatus | null>(null)
   useEffect(() => {
+    if (!shown) return
     let alive = true
     const read = () =>
       window.api.getMobileStatus().then((next) => {
@@ -31,7 +34,7 @@ function useMobileStatus(): MobileSyncStatus | null {
       alive = false
       clearInterval(timer)
     }
-  }, [])
+  }, [shown])
   return status
 }
 

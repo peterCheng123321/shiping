@@ -4,6 +4,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const { WebSocket } = require('ws')
+const { setTimeout: wait } = require('node:timers/promises')
+const load = require('./load-source.cjs')
 
 const FILES = { '/': { body: '<!doctype html>', type: 'text/html' } }
 const KEY = 'relay-commands-test-key'
@@ -69,6 +71,126 @@ async function viewerOf(t, base, token) {
   t.after(() => viewer.close())
   return viewer
 }
+
+test(
+  'LAN reads on first connection and reconnect, and skips publication with no viewers',
+  { timeout: 5000 },
+  async (t) => {
+    const core = await import('../relay/relay.mjs')
+    let changed
+    const ready = Promise.withResolvers()
+    const mobile = load('src/main/mobile-sync.ts', {
+      electron: { ipcMain: { handle: () => undefined } },
+      './state': { state: { inCoderPage: true } },
+      './settings': {
+        settings: { mobileLanEnabled: true, mobileLanKey: KEY, mobileRelayEnabled: false },
+        onSettingsChanged: (fn) => {
+          changed = fn
+        }
+      },
+      '../../relay/relay.mjs': {
+        ...core,
+        createRelay(options) {
+          const relay = core.createRelay(options)
+          const listen = relay.server.listen.bind(relay.server)
+          relay.server.listen = (_port, _host, cb) => listen(0, '127.0.0.1', cb)
+          relay.server.once('listening', () => ready.resolve(relay.server.address().port))
+          t.after(() => relay.close())
+          return relay
+        }
+      }
+    })
+    let reads = 0
+    let text = '无人观看时生成'
+    mobile.registerMobileSource('screenshot', () => {
+      reads++
+      return { id: 1, status: 'streaming', text, screenshots: 1 }
+    })
+    changed()
+    const port = await ready.promise
+    mobile.markMobileDirty()
+    await wait(240)
+    assert.equal(reads, 0)
+    const url = `ws://127.0.0.1:${port}/view?t=${core.deriveViewerToken(KEY)}`
+    const first = new WebSocket(url)
+    t.after(() => first.close())
+    const feed = reader(first)
+    const isState = (message) => message.type === 'state'
+    assert.equal((await feed.until(isState)).data.screenshot.text, text)
+    text = '手机正在看'
+    mobile.markMobileDirty()
+    assert.equal((await feed.until(isState)).data.screenshot.text, text)
+    const offline = Promise.withResolvers()
+    mobile.onMobileViewersChanged(() => {
+      if (!mobile.hasMobileViewers()) offline.resolve()
+    })
+    first.close()
+    await offline.promise
+    text = '断开期间的最新回答'
+    const lastRead = reads
+    mobile.markMobileDirty()
+    await wait(240)
+    assert.equal(reads, lastRead)
+    const again = new WebSocket(url)
+    t.after(() => again.close())
+    assert.equal((await reader(again).until(isState)).data.screenshot.text, text)
+  }
+)
+
+test(
+  'the public relay keeps the latest unwatched answer after the desktop disconnects',
+  { timeout: 5000 },
+  async (t) => {
+    const core = await import('../relay/relay.mjs')
+    const disconnected = Promise.withResolvers()
+    const { base, token } = await startRelay(t, {
+      log: (event) => {
+        if (event === 'host disconnected') disconnected.resolve()
+      }
+    })
+    const settings = {
+      mobileRelayEnabled: true,
+      mobileRelayKey: KEY,
+      mobileRelayURL: base.replace('ws:', 'http:')
+    }
+    let changed
+    const mobile = load('src/main/mobile-sync.ts', {
+      electron: { ipcMain: { handle: () => undefined } },
+      './state': { state: { inCoderPage: true } },
+      './settings': {
+        settings,
+        onSettingsChanged: (fn) => {
+          changed = fn
+        }
+      },
+      '../../relay/relay.mjs': core
+    })
+    let read = Promise.withResolvers()
+    let text = '刚连上'
+    mobile.registerMobileSource('screenshot', () => {
+      read.resolve()
+      return { id: 1, status: 'done', text, screenshots: 1 }
+    })
+    changed()
+    t.after(() => {
+      settings.mobileRelayEnabled = false
+      changed()
+    })
+    await read.promise
+    read = Promise.withResolvers()
+    text = '无人观看时完成的回答'
+    mobile.markMobileDirty()
+    await read.promise
+    settings.mobileRelayEnabled = false
+    changed()
+    await disconnected.promise
+    const guest = new WebSocket(`${base}/view?t=${token}`)
+    t.after(() => guest.close())
+    const feed = reader(guest)
+    assert.equal((await feed.until((m) => m.type === 'host')).online, false)
+    assert.equal((await feed.until((m) => m.type === 'state')).data.screenshot.text, text)
+  }
+)
 
 test('a viewer command reaches the host and its answer comes back to that viewer', async (t) => {
   const { base, token } = await startRelay(t)

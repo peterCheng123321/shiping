@@ -1,5 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
 const load = require('./load-source.cjs')
 
 function setup(t) {
@@ -23,6 +24,7 @@ function setup(t) {
     position: [100, 100],
     visible: true,
     isDestroyed: () => false,
+    isMinimized: () => false,
     isVisible() {
       return this.visible
     },
@@ -33,7 +35,9 @@ function setup(t) {
     setPosition(x, y) {
       this.position = [x, y]
     },
+    getOpacity: () => 1,
     setOpacity: noop,
+    setContentProtection: noop,
     setIgnoreMouseEvents: noop,
     setAlwaysOnTop: noop,
     moveTop: noop,
@@ -73,7 +77,6 @@ function setup(t) {
       },
       screen: { getAllDisplays: () => [{ bounds: { x: 0, y: 0, width: 1920 } }] }
     },
-    './window-privacy': { applyContentProtection: noop },
     './toolbar-window': {
       showToolbar: noop,
       hideToolbar: noop,
@@ -175,6 +178,32 @@ function setup(t) {
     }
   }
 }
+
+test('visibility follows native and parked windows, including a picker that restores without focus', async (t) => {
+  const f = setup(t)
+  const events = new EventEmitter()
+  f.window.on = events.on.bind(events)
+  f.api.watchMainWindow(f.window)
+  events.emit('show')
+  assert.equal(f.state.mainWindowShown, true)
+  events.emit('blur')
+  assert.equal(f.state.mainWindowShown, true)
+  for (const [event, expected] of [
+    ['minimize', false],
+    ['restore', true],
+    ['hide', false],
+    ['show', true]
+  ]) {
+    events.emit(event)
+    assert.equal(f.state.mainWindowShown, expected)
+  }
+  await f.pick(async () => {
+    assert.equal(f.window.isVisible(), true)
+    assert.equal(f.state.mainWindowShown, false)
+    return null
+  })
+  assert.equal(f.state.mainWindowShown, true)
+})
 
 test('visible mini bar keeps actions without phone viewers and hiding it releases them', (t) => {
   const f = setup(t)

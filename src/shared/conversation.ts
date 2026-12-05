@@ -2,6 +2,8 @@
  * 对话模式 data, shared by main (which owns it) and the renderer (which shows it).
  */
 
+import type { RoundMetrics, MeasuredSession } from './round-metrics'
+
 /** `auto` asks for a hint as soon as the other side finishes a sentence; `manual` waits for the shortcut */
 export type HintMode = 'auto' | 'manual'
 
@@ -42,9 +44,11 @@ export interface HintCard {
   error?: string
   /** From the request to the first chunk, in ms; absent until the first chunk */
   latencyMs?: number
+  metrics?: RoundMetrics
 }
 
 export interface ConversationSnapshot {
+  metricHistory?: MeasuredSession[]
   utterances: Utterance[]
   hints: HintCard[]
   /** Whether speech recognition is running for this conversation */

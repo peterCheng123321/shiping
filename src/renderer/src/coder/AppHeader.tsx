@@ -6,6 +6,8 @@ import { cn } from '@/lib/utils'
 import { useAppStore } from '@/lib/store/app'
 import { useSettingsStore, type AppMode } from '@/lib/store/settings'
 import { MODE_NAMES, MODE_PATHS } from '@/lib/use-mode-page'
+import { isMac } from '@/lib/utils/env'
+import { QuickModelPicker } from './QuickModelPicker'
 
 const TITLES: Record<AppMode, string> = {
   screenshot: '截屏解答',
@@ -16,17 +18,15 @@ export function AppHeader({ mode }: { mode: AppMode }) {
   const navigate = useNavigate()
   const { ignoreMouse, update } = useAppStore()
   // A shortcut or a toolbar hover can switch either unnoticed, so both stay in view
-  const model = useSettingsStore((state) => {
-    const id = mode === 'screenshot' ? state.screenshotProfileId : state.conversationProfileId
-    return state.apiProfiles.find((p) => p.id === id)?.model
-  })
   const sceneName = useSettingsStore((state) => {
     const id = mode === 'screenshot' ? state.activeSceneId : state.conversationSceneId
     return state.scenes.find((s) => s.id === id)?.name
   })
-  const context = [sceneName, model].filter(Boolean).join(' · ')
   const hideHelp = useSettingsStore((state) => state.hideHeaderHelp)
   const hideQuit = useSettingsStore((state) => state.hideHeaderQuit)
+  const agentEnabled = useSettingsStore(
+    (state) => isMac && mode === 'screenshot' && state.screenshotAgentEnabled
+  )
   const [appVersion, setAppVersion] = useState('')
 
   useEffect(() => {
@@ -34,7 +34,7 @@ export function AppHeader({ mode }: { mode: AppMode }) {
   }, [])
 
   return (
-    <div id="app-header" className="flex items-center gap-1">
+    <div id="app-header" className="flex shrink-0 items-center gap-1">
       {/*
         Flex shrink decides what survives a narrow window. The higher the
         factor, the sooner that item is squeezed, and it disappears once it
@@ -68,13 +68,17 @@ export function AppHeader({ mode }: { mode: AppMode }) {
         className={cn('ml-auto', ignoreMouse && 'pointer-events-none')}
         onSwitch={(next) => navigate(MODE_PATHS[next])}
       />
-      {context && (
-        <span
-          className="ml-auto min-w-0 truncate pr-2 text-[10px] opacity-60 pointer-events-none"
-          style={{ flex: '0 4 auto', minWidth: 0 }}
+      {agentEnabled ? (
+        <button
+          type="button"
+          aria-label="新截图对话使用 Agent 测试，打开截图模式设置"
+          className="ml-auto h-7 min-w-7 truncate rounded px-1.5 text-[11px] hover:bg-[var(--app-hover-bg)] [-webkit-app-region:no-drag]"
+          onClick={() => navigate('/settings?tab=screenshot')}
         >
-          {context}
-        </span>
+          Agent 测试
+        </button>
+      ) : (
+        <QuickModelPicker mode={mode} scene={sceneName} />
       )}
       <div className={`actions flex items-center ${ignoreMouse ? 'pointer-events-none' : ''}`}>
         <Button

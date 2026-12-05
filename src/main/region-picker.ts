@@ -6,8 +6,10 @@ import type { CaptureRegion, RegionRect } from '../shared/capture-region'
 import {
   captureScreens,
   cropScreenshot,
+  EMPTY_SCREEN_MESSAGE,
   findScreenSource,
-  settingsResolution
+  settingsResolution,
+  type CapturedScreenshot
 } from './take-screenshot'
 
 /**
@@ -53,8 +55,8 @@ interface Picked {
 
 /** A one-off screenshot, and whether the user wants to ask about it first */
 export interface PickedScreenshot {
-  /** base64 PNG */
-  image: string
+  releasedAt: number
+  screenshot: CapturedScreenshot
   ask: boolean
 }
 
@@ -103,8 +105,9 @@ export async function pickScreenshot({
 } = {}): Promise<PickedScreenshot | null> {
   const picked = await pick('screenshot', null, append, askFirst)
   if (!picked) return null
-  const image = cropScreenshot(picked.picker.capture, picked.picker.display, picked.region)
-  return { image, ask: picked.shift !== askFirst }
+  const releasedAt = performance.now()
+  const screenshot = cropScreenshot(picked.picker.capture, picked.picker.display, picked.region)
+  return { screenshot, ask: picked.shift !== askFirst, releasedAt }
 }
 
 /**
@@ -135,24 +138,25 @@ async function pick(
     throw error
   }
 
+  const screens = displays.flatMap((display) => {
+    const source = findScreenSource(sources, display)
+    return source && !source.thumbnail.isEmpty() ? [{ display, capture: source.thumbnail }] : []
+  })
+  if (!screens.length) {
+    active = false
+    if (as === 'screenshot') throw new Error(EMPTY_SCREEN_MESSAGE)
+    return null
+  }
   return new Promise((resolve) => {
     settle = resolve
     purpose = as
     appending = append
     asking = askFirst
     savedRegion = current
-    pickers = displays.flatMap((display) => {
-      const source = findScreenSource(sources, display)
-      // An empty capture never loads in the page, so its window would never show
-      if (!source || source.thumbnail.isEmpty()) return []
-      const capture = source.thumbnail
+    pickers = screens.map(({ display, capture }) => {
       const image = `data:image/jpeg;base64,${capture.toJPEG(90).toString('base64')}`
-      return [{ display, capture, image, window: createPickerWindow(display) }]
+      return { display, capture, image, window: createPickerWindow(display) }
     })
-    if (pickers.length === 0) {
-      finish(null)
-      return
-    }
     armTimeout(PICKER_SHOW_TIMEOUT)
   })
 }

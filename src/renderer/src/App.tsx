@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { HashRouter, Routes, Route, useLocation, useNavigate } from 'react-router'
 import { Toaster, toast } from 'sonner'
 import CoderPage from '@/coder'
+import { subscribeToSolution } from './coder/solution-stream'
 import ConversationPage from '@/conversation'
 import SettingsPage from '@/settings'
 import HelpPage from '@/help'
@@ -17,10 +18,34 @@ import { stopAudioCapture } from '@/lib/audio-capture'
 import { useTranscriptionStore } from '@/lib/store/transcription'
 
 export default function App() {
+  const isToolbarWindow = window.location.hash === '#/toolbar'
   const [initialized, setInitialized] = useState(false)
   const settingsStore = useSettingsStore()
   const { shortcuts } = useShortcutsStore()
   const theme = useSettingsStore((state) => state.theme)
+
+  useEffect(subscribeToSolution, [])
+
+  // Listen across route changes, including in the toolbar's own renderer.
+  useEffect(() => {
+    const { syncAppState } = useAppStore.getState()
+    const apply: typeof syncAppState = (state) => {
+      document.documentElement.toggleAttribute('data-window-hidden', !state.mainWindowShown)
+      syncAppState(state)
+    }
+    let acceptInitial = true
+    window.api.onSyncAppState((state) => {
+      acceptInitial = false
+      apply(state)
+    })
+    void window.api.getAppState().then((state) => {
+      if (acceptInitial) apply(state)
+    })
+    return () => {
+      acceptInitial = false
+      window.api.removeSyncAppStateListener()
+    }
+  }, [])
 
   // Recognition also ends while settings/help is open. Always release capture resources.
   useEffect(() => {
@@ -38,10 +63,17 @@ export default function App() {
   }, [theme])
 
   useEffect(() => {
+    // Only the main window owns settings. A newly opened toolbar can still
+    // have the localStorage snapshot from before its buttons were changed.
+    if (isToolbarWindow) return
     window.api.getAppSettings().then((settings) => {
-      // Main starts with stealth on; a persisted "off" must win over that default.
+      // Privacy and Agent opt-in belong to the persisted renderer preferences.
       const blankFields = Object.keys(settings).filter(
-        (key) => key !== 'stealthEnabled' && settings[key] && !settingsStore[key]
+        (key) =>
+          key !== 'stealthEnabled' &&
+          key !== 'screenshotAgentEnabled' &&
+          settings[key] &&
+          !settingsStore[key]
       )
       settingsStore.syncSettings(
         blankFields.reduce(
@@ -109,6 +141,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    if (isToolbarWindow) return
     console.log('App initShortcuts:', shortcuts) // DEBUG: 检查新键
     window.api.initShortcuts(shortcuts)
     window.api.getShortcuts().then((shortcutsStatus) => {

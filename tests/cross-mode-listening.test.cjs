@@ -66,12 +66,14 @@ for (const [established, cancel] of [
     })
     const previous = {
       window: global.window,
+      document: global.document,
       navigator: global.navigator,
       AudioContext: global.AudioContext,
       MediaStream: global.MediaStream,
       mainWindow: global.mainWindow
     }
     t.after(() => Object.assign(global, previous))
+    global.document = { documentElement: { toggleAttribute: noop } }
     const stream = () => {
       const track = new EventTarget()
       track.stopped = false
@@ -131,6 +133,7 @@ for (const [established, cancel] of [
     })
     let toggle
     global.window = {
+      location: { hash: '#/' },
       api: new Proxy(
         {
           stopTranscription: () => handlers.get('stop-transcription')(),
@@ -169,12 +172,14 @@ for (const [established, cancel] of [
       sonner: { toast: noop, Toaster: noop },
       '@/lib/store/settings': { useSettingsStore: settingsStore },
       '@/lib/store/transcription': { useTranscriptionStore: transcriptionStore },
-      '@/lib/store/solution': { useSolutionStore: () => ({ setErrorMessage: noop }) },
+      '@/lib/store/solution': { useSolutionStore: (select) => select({ setErrorMessage: noop }) },
       '@/lib/audio-capture': capture,
       '@/conversation/listening': listening,
       '@/lib/use-mode-page': { useModePage: noop, MODE_PATHS: {} },
       '@/lib/store/shortcuts': { useShortcutsStore: () => ({ shortcuts: {} }) },
-      '@/lib/store/app': { useAppStore: { getState: () => ({ setUpdate: noop }) } },
+      '@/lib/store/app': {
+        useAppStore: { getState: () => ({ setUpdate: noop, syncAppState: noop }) }
+      },
       '@/lib/utils': { getCloneableFields: () => ({}) },
       '@/lib/theme': { applyTheme: noop }
     }

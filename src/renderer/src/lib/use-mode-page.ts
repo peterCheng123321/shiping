@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { toast } from 'sonner'
 import { useSettingsStore, type AppMode } from './store/settings'
-import { useAppStore } from './store/app'
 import { thinkingTag } from './api-profiles'
 
 export const MODE_PATHS: Record<AppMode, string> = {
@@ -25,7 +24,6 @@ export const otherMode = (mode: AppMode): AppMode =>
  */
 export function useModePage(mode: AppMode): void {
   const opacity = useSettingsStore((state) => state.opacity)
-  const syncAppState = useAppStore((state) => state.syncAppState)
 
   useEffect(() => {
     document.body.style.opacity = opacity.toString()
@@ -38,13 +36,6 @@ export function useModePage(mode: AppMode): void {
   useEffect(() => {
     useSettingsStore.getState().updateSetting('lastMode', mode)
   }, [mode])
-
-  useEffect(() => {
-    window.api.onSyncAppState((state) => syncAppState(state))
-    return () => {
-      window.api.removeSyncAppStateListener()
-    }
-  }, [syncAppState])
 
   useEffect(() => {
     window.api.onAdjustOpacity((delta) => {

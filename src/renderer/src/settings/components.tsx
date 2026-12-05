@@ -124,10 +124,12 @@ export function Advanced({
 
 /** A key field whose text is hidden until the eye is clicked */
 export function SecretInput({
+  id,
   value,
   onChange,
   placeholder
 }: {
+  id?: string
   value: string
   onChange: (value: string) => void
   placeholder: string
@@ -136,6 +138,9 @@ export function SecretInput({
   return (
     <div className="flex items-center w-60 shrink-0">
       <input
+        id={id}
+        autoComplete="off"
+        spellCheck={false}
         type={visible ? 'text' : 'password'}
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -143,6 +148,8 @@ export function SecretInput({
         placeholder={placeholder}
       />
       <Button
+        type="button"
+        aria-label={visible ? '隐藏密钥' : '显示密钥'}
         variant="ghost"
         size="icon"
         onClick={() => setVisible(!visible)}

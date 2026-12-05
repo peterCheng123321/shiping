@@ -158,8 +158,8 @@ test('desktop transcript identifies own speech separately from the other side', 
           }
         })
     },
-    '@/lib/store/transcription': { useTranscriptionStore: (f) => f({ isTranscribing: true }) },
-    '@/lib/store/conversation': { useConversationStore: (f) => f({ utterances, hints: [] }) }
+    '@/lib/store/transcription': { useTranscriptionView: (f) => f({ isTranscribing: true }) },
+    '@/lib/store/conversation': { useConversationView: (f) => f({ utterances, hints: [] }) }
   })
   const html = renderToStaticMarkup(React.createElement(TranscriptPanel))
   assert.match(html, /我（实际回答）/)
