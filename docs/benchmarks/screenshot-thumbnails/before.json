@@ -1,0 +1,330 @@
+{
+  "label": "before",
+  "electron": "45.2.3",
+  "fixtureDimensions": [
+    1600,
+    900
+  ],
+  "measure": "Base64 image payload bytes in preview IPC, excluding protocol headers",
+  "fixturePngBytes": [
+    1469320,
+    1471676,
+    1473133,
+    1470360,
+    1472416
+  ],
+  "fixturePngSha256": [
+    "471b9175d88da9329c8b12d7eb18d38c78f5a63d0aa44f2d496cc8c3e6473718",
+    "a395bff43dbf0182ba2ee867081f54a070c5e5b59cbae204be715da2e051bb72",
+    "a14f020a8c09a0d2e6377e636e9194665ec5010c23ec6ace32b1540c241bdc70",
+    "351f9cc6a620b1dfbc094b58d0fc602494e4ba3d8d0c98cec924a96bb1d679c0",
+    "fdf8cd8a2126a7bd1042e472253c039855d9f5987f69b37753fa85f86501c200"
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "previewBytes": 3918192,
+      "events": [
+        {
+          "channel": "screenshots-updated",
+          "imageBytes": [
+            1959096
+          ]
+        },
+        {
+          "channel": "screenshot-taken",
+          "imageBytes": [
+            1959096
+          ]
+        }
+      ],
+      "gallery": {
+        "items": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          }
+        ],
+        "dpr": 1
+      },
+      "savedPngSha256": "471b9175d88da9329c8b12d7eb18d38c78f5a63d0aa44f2d496cc8c3e6473718",
+      "modelPngSha256": [
+        "471b9175d88da9329c8b12d7eb18d38c78f5a63d0aa44f2d496cc8c3e6473718"
+      ]
+    },
+    {
+      "round": 2,
+      "previewBytes": 5883568,
+      "events": [
+        {
+          "channel": "screenshot-taken",
+          "imageBytes": [
+            1962236
+          ]
+        },
+        {
+          "channel": "screenshots-updated",
+          "imageBytes": [
+            1959096,
+            1962236
+          ]
+        }
+      ],
+      "gallery": {
+        "items": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 192,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          }
+        ],
+        "dpr": 1
+      },
+      "savedPngSha256": "a395bff43dbf0182ba2ee867081f54a070c5e5b59cbae204be715da2e051bb72",
+      "modelPngSha256": [
+        "471b9175d88da9329c8b12d7eb18d38c78f5a63d0aa44f2d496cc8c3e6473718",
+        "a395bff43dbf0182ba2ee867081f54a070c5e5b59cbae204be715da2e051bb72"
+      ]
+    },
+    {
+      "round": 3,
+      "previewBytes": 7849692,
+      "events": [
+        {
+          "channel": "screenshot-taken",
+          "imageBytes": [
+            1964180
+          ]
+        },
+        {
+          "channel": "screenshots-updated",
+          "imageBytes": [
+            1959096,
+            1962236,
+            1964180
+          ]
+        }
+      ],
+      "gallery": {
+        "items": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 192,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 360,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          }
+        ],
+        "dpr": 1
+      },
+      "savedPngSha256": "a14f020a8c09a0d2e6377e636e9194665ec5010c23ec6ace32b1540c241bdc70",
+      "modelPngSha256": [
+        "471b9175d88da9329c8b12d7eb18d38c78f5a63d0aa44f2d496cc8c3e6473718",
+        "a395bff43dbf0182ba2ee867081f54a070c5e5b59cbae204be715da2e051bb72",
+        "a14f020a8c09a0d2e6377e636e9194665ec5010c23ec6ace32b1540c241bdc70"
+      ]
+    },
+    {
+      "round": 4,
+      "previewBytes": 9806472,
+      "events": [
+        {
+          "channel": "screenshot-taken",
+          "imageBytes": [
+            1960480
+          ]
+        },
+        {
+          "channel": "screenshots-updated",
+          "imageBytes": [
+            1959096,
+            1962236,
+            1964180,
+            1960480
+          ]
+        }
+      ],
+      "gallery": {
+        "items": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 192,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 360,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 528,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          }
+        ],
+        "dpr": 1
+      },
+      "savedPngSha256": "351f9cc6a620b1dfbc094b58d0fc602494e4ba3d8d0c98cec924a96bb1d679c0",
+      "modelPngSha256": [
+        "471b9175d88da9329c8b12d7eb18d38c78f5a63d0aa44f2d496cc8c3e6473718",
+        "a395bff43dbf0182ba2ee867081f54a070c5e5b59cbae204be715da2e051bb72",
+        "a14f020a8c09a0d2e6377e636e9194665ec5010c23ec6ace32b1540c241bdc70",
+        "351f9cc6a620b1dfbc094b58d0fc602494e4ba3d8d0c98cec924a96bb1d679c0"
+      ]
+    },
+    {
+      "round": 5,
+      "previewBytes": 11772440,
+      "events": [
+        {
+          "channel": "screenshot-taken",
+          "imageBytes": [
+            1963224
+          ]
+        },
+        {
+          "channel": "screenshots-updated",
+          "imageBytes": [
+            1959096,
+            1962236,
+            1964180,
+            1960480,
+            1963224
+          ]
+        }
+      ],
+      "gallery": {
+        "items": [
+          {
+            "x": 24,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 192,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 360,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 528,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          },
+          {
+            "x": 696,
+            "y": 52,
+            "width": 160,
+            "height": 90.875,
+            "pixels": [
+              1600,
+              900
+            ]
+          }
+        ],
+        "dpr": 1
+      },
+      "savedPngSha256": "fdf8cd8a2126a7bd1042e472253c039855d9f5987f69b37753fa85f86501c200",
+      "modelPngSha256": [
+        "471b9175d88da9329c8b12d7eb18d38c78f5a63d0aa44f2d496cc8c3e6473718",
+        "a395bff43dbf0182ba2ee867081f54a070c5e5b59cbae204be715da2e051bb72",
+        "a14f020a8c09a0d2e6377e636e9194665ec5010c23ec6ace32b1540c241bdc70",
+        "351f9cc6a620b1dfbc094b58d0fc602494e4ba3d8d0c98cec924a96bb1d679c0",
+        "fdf8cd8a2126a7bd1042e472253c039855d9f5987f69b37753fa85f86501c200"
+      ]
+    }
+  ]
+}
