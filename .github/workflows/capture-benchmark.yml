@@ -1,0 +1,74 @@
+name: Shiping capture benchmark
+
+on:
+  push:
+    branches: [bench/pr153-macos-capture]
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26]
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Prepare three revisions and the synthetic desktop
+        shell: bash
+        run: |
+          mkdir -p capture-results
+          sw_vers
+          uname -m
+          [[ $(uname -m) == arm64 ]]
+          git worktree add --detach "$RUNNER_TEMP/shiping-base" 1112949a338a0120321d0d590514bc54bd4b84fc
+          git worktree add --detach "$RUNNER_TEMP/shiping-before-fix" 94383582b1784779a378fea612012c9922eb51cc
+          git worktree add --detach "$RUNNER_TEMP/shiping-after-fix" 90a8e107a4f159967d674433aceba7bab66d9e3e
+          for rev in shiping-base shiping-before-fix shiping-after-fix; do
+            ln -s "$PWD/node_modules" "$RUNNER_TEMP/$rev/node_modules"
+          done
+          for rev in shiping-before-fix shiping-after-fix; do
+            (cd "$RUNNER_TEMP/$rev" && npm run build:screen-capture)
+          done
+          xcrun swiftc -O -target arm64-apple-macos15.0 \
+            tests/capture-benchmark/backdrop.swift -o tests/capture-benchmark/backdrop
+      - name: Check the existing screen recording permission
+        shell: bash
+        run: |
+          electron=$(node -p "require('electron')")
+          env -u ELECTRON_RUN_AS_NODE "$electron" tests/capture-benchmark/capture-bench.cjs \
+            "$RUNNER_TEMP/shiping-base" "$RUNNER_TEMP/shiping-after-fix" --preflight \
+            | tee capture-results/preflight.json
+          jq -e '.screen == "granted"' capture-results/preflight.json
+      - name: Measure the actual capture paths and validate window pixels
+        shell: bash
+        run: |
+          electron=$(node -p "require('electron')")
+          for rev in shiping-before-fix shiping-after-fix; do
+            env -u ELECTRON_RUN_AS_NODE "$electron" tests/capture-benchmark/capture-bench.cjs \
+              "$RUNNER_TEMP/shiping-base" "$RUNNER_TEMP/$rev" \
+              > "capture-results/$rev.json"
+            jq '{configurations, timings: (.timings | map_values({
+              baseline: .baseline.medianMs, candidate: .patch.medianMs,
+              nativeFrames: .patch.nativeFrames, samples: .patch.n
+            })), panels: (.panels | map_values({positiveControlVisible}))}' "capture-results/$rev.json"
+          done
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: capture-results-${{ matrix.runner }}
+          path: capture-results/*.json
+          if-no-files-found: ignore
+          retention-days: 7
