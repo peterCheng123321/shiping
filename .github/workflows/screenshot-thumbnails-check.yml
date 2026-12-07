@@ -49,3 +49,5 @@ jobs:
           if ($code -ne 1 -or $log -notmatch 'window\.blur is not a function') {
             throw 'The failure seen in the Windows full suite did not reproduce on upstream.'
           }
+          Write-Output 'Known upstream failure reproduced.'
+          exit 0
